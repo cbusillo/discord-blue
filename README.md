@@ -1184,3 +1184,28 @@ requests rather than cancelling one, so a slow or failed typing request never
 holds native heartbeats, and it ends when the session stops working,
 disconnects or closes. A paused turn, a question or a terminal approval stops
 typing.
+
+## Security reporting
+
+Use the repository's [security policy](https://github.com/cbusillo/discord-blue/security/policy) to report a vulnerability.
+
+Say how the bot runs (container or systemd). Omit Discord user and server IDs,
+session transcripts, and host names.
+
+### Supported versions
+
+Security fixes target the current `main` branch. There are no separate
+supported release lines.
+
+### Scope
+
+Relevant reports include:
+
+- someone without access sending input to, or reading output from, a
+  connected agent session;
+- bot tokens or other credentials leaking into logs, messages, or state
+  files;
+- plugins or bridge messages running code or commands they should not; and
+- the Docker image, systemd unit, or GitHub Actions supply chain.
+
+Problems in Discord or in discord.py should go to those projects.
