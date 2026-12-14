@@ -988,8 +988,12 @@ A push to `main`, including a PR merge, runs the canonical
 the image, then uploads `artifact-manifest-<run_attempt>` binding the source
 commit to the immutable registry digest. Launchplane reads that successful push
 run under its [artifact provenance contract](https://github.com/cbusillo/launchplane/blob/main/docs/artifact-provenance.md).
-Pull requests and `launchplane/train/**` pushes validate and build without
-publishing. Manual Build runs on `main` publish, but are not release provenance.
+For a same-repository pull request to `main` by a person or the project’s
+Shiny Code App, Build publishes the tested merge under `pr-<number>`. The manifest names the head as
+`source_commit` and records the merge commit and tree under `test_merge`.
+This leaves the main tags and build cache alone. Forks, other bots,
+other base branches and train pushes only validate and build.
+Manual Build runs on `main` publish, but are not release provenance.
 
 Main pushes feed Launchplane's testing reconciliation only; they do not request
 production deployment. The [publication reader](.github/workflows/main.yml)
@@ -1066,8 +1070,7 @@ normal release after replay was enabled supplies the single-owner, catch-up and
 no-red-flip proof on [launchplane#5352](https://github.com/cbusillo/launchplane/issues/5352).
 
 - CI proves the Docker image builds for every PR and push with read-only permissions.
-- A separate publishing job runs only on `main` pushes and manual `main` runs;
-  it alone has GHCR package-write permission. Pull-request jobs are read-only.
+- Only the publishing job has GHCR package-write permission.
 - Build publishes both a digest and a commit tag from
   [the shared image metadata](scripts/image_metadata.py); its artifact manifest
   records the immutable digest for Launchplane.

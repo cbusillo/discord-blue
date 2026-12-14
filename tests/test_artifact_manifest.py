@@ -46,3 +46,35 @@ class ArtifactManifestTests(unittest.TestCase):
                         destination=destination,
                     )
                 self.assertFalse(destination.exists())
+
+    def test_preview_identifies_both_the_submitted_head_and_the_tested_tree(self) -> None:
+        head, merge, tree = ("a" * 40, "b" * 40, "c" * 40)
+        repository = "cbusillo/discord-blue"
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "manifest.json"
+            write_manifest(
+                source_commit=head,
+                repository=repository,
+                image_reference=f"{image_metadata(head, repository).image}@sha256:{'d' * 64}",
+                destination=destination,
+                merge_commit=merge,
+                merge_tree=tree,
+            )
+            proof = json.loads(destination.read_text())
+        self.assertEqual(proof["source_commit"], head)
+        self.assertEqual(proof["test_merge"], {"commit": merge, "tree": tree})
+
+    def test_partial_or_malformed_preview_proof_writes_no_manifest(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "manifest.json"
+            for commit, tree in (("", "a" * 40), ("b" * 40, ""), ("c" * 40, "not-a-tree")):
+                with self.subTest(commit=commit, tree=tree), self.assertRaises(ValueError):
+                    write_manifest(
+                        source_commit="a" * 40,
+                        repository="cbusillo/discord-blue",
+                        image_reference=f"ghcr.io/cbusillo/discord-blue@sha256:{'d' * 64}",
+                        destination=destination,
+                        merge_commit=commit,
+                        merge_tree=tree,
+                    )
+                self.assertFalse(destination.exists())

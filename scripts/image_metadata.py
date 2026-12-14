@@ -25,3 +25,5 @@ if __name__ == "__main__":
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
         for name in ("image", "tag_sha", "tag_main", "cache"):
             output.write(f"{name}={getattr(metadata, name)}\n")
+        if number := os.getenv("PREVIEW_NUMBER"):
+            output.write(f"tag_preview={metadata.image}:pr-{int(number)}\n")
