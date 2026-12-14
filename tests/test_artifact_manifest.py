@@ -46,3 +46,20 @@ class ArtifactManifestTests(unittest.TestCase):
                         destination=destination,
                     )
                 self.assertFalse(destination.exists())
+
+    def test_preview_identifies_both_the_submitted_head_and_the_tested_tree(self) -> None:
+        head, merge, tree = ("a" * 40, "b" * 40, "c" * 40)
+        repository = "cbusillo/discord-blue"
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "manifest.json"
+            write_manifest(
+                source_commit=head,
+                repository=repository,
+                image_reference=f"{image_metadata(merge, repository).image}@sha256:{'d' * 64}",
+                destination=destination,
+                merge_commit=merge,
+                merge_tree=tree,
+            )
+            proof = json.loads(destination.read_text())
+        self.assertEqual(proof["source_commit"], head)
+        self.assertEqual(proof["test_merge"], {"commit": merge, "tree": tree})
