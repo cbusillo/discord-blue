@@ -988,11 +988,12 @@ A push to `main`, including a PR merge, runs the canonical
 the image, then uploads `artifact-manifest-<run_attempt>` binding the source
 commit to the immutable registry digest. Launchplane reads that successful push
 run under its [artifact provenance contract](https://github.com/cbusillo/launchplane/blob/main/docs/artifact-provenance.md).
-For a same-repository pull request to `main`, Build publishes the tested
-merge under `pr-<number>-<merge SHA>`. The manifest names the head as
+For a same-repository pull request to `main` by a person or the project’s
+Shiny Code App, Build publishes the tested merge under `pr-<number>`. The manifest names the head as
 `source_commit` and records the merge commit and tree under `test_merge`.
-This leaves the main tags and build cache alone. Forks, Dependabot PRs,
-other base branches and train pushes only validate and build. Manual Build runs on `main` publish, but are not release provenance.
+This leaves the main tags and build cache alone. Forks, other bots,
+other base branches and train pushes only validate and build.
+Manual Build runs on `main` publish, but are not release provenance.
 
 Main pushes feed Launchplane's testing reconciliation only; they do not request
 production deployment. The [publication reader](.github/workflows/main.yml)
