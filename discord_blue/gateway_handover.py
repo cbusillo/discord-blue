@@ -12,13 +12,11 @@ from pathlib import Path
 import tempfile
 import time
 from typing import Any, TYPE_CHECKING, cast
-from urllib.parse import urlsplit
 
 import aiohttp
 import discord
 from discord.gateway import DiscordWebSocket
 from discord.ui.view import BaseView
-from yarl import URL
 
 if TYPE_CHECKING:
     from discord_blue.plugs.discord_plug import BlueBot
@@ -29,6 +27,9 @@ SHUTDOWN_TIMEOUT_SECONDS = 90.0
 CHECKPOINT_MAX_AGE_SECONDS = 60.0
 RESUME_TIMEOUT_SECONDS = 30.0
 INTERACTION_REPLAY_BUDGET_SECONDS = 2.0
+# Client.connect redials READY's regional resume_gateway_url on every reconnect and retry, and Launchplane's bot egress
+# allows only discord.com and gateway.discord.gg. Re-read Client.connect and DiscordWebSocket.from_client before raising.
+MAIN_GATEWAY_CHECKED_DISCORD_PY = "2.7.1"
 EXPIRED_INTERACTION_NOTICE = "That control expired. Please try again."
 logger = logging.getLogger(__name__)
 
@@ -51,7 +52,6 @@ class GatewayContinuation:
     bot_id: int
     session_id: str
     sequence: int
-    gateway: str
     agents: dict[str, Any]
     conversation: dict[str, Any] | None = None
     saved_at: float = field(default_factory=time.time)
@@ -59,8 +59,6 @@ class GatewayContinuation:
     @classmethod
     def read(cls, path: Path, bot_id: int) -> GatewayContinuation:
         value = json.loads(path.read_text())
-        gateway = urlsplit(value["gateway"])
-        hostname = gateway.hostname
         if (
             not 0 <= time.time() - value["saved_at"] <= CHECKPOINT_MAX_AGE_SECONDS
             or value["bot_id"] != bot_id
@@ -68,12 +66,6 @@ class GatewayContinuation:
             or not value["session_id"]
             or type(value["sequence"]) is not int
             or value["sequence"] < 0
-            or gateway.scheme != "wss"
-            or not hostname
-            or not hostname.endswith(".discord.gg")
-            or gateway.username is not None
-            or gateway.password is not None
-            or gateway.port not in (None, 443)
             or not isinstance(value.get("agents", {}), dict)
             or not isinstance(value.get("conversation"), (dict, type(None)))
         ):
@@ -82,7 +74,6 @@ class GatewayContinuation:
             bot_id,
             value["session_id"],
             value["sequence"],
-            value["gateway"],
             value.get("agents", {}),
             value.get("conversation"),
             value["saved_at"],
@@ -123,6 +114,25 @@ def use_first_connection(bot: BlueBot, socket: DiscordWebSocket) -> Iterator[Non
         return await factory(client, **kwargs)
 
     adapter = classmethod(resume)
+    DiscordWebSocket.from_client = adapter  # type: ignore[method-assign, assignment]
+    try:
+        yield
+    finally:
+        if vars(DiscordWebSocket)["from_client"] is adapter:
+            DiscordWebSocket.from_client = descriptor  # type: ignore[method-assign]
+
+
+@contextmanager
+def dial_main_gateway() -> Iterator[None]:
+    if discord.__version__ != MAIN_GATEWAY_CHECKED_DISCORD_PY:
+        raise RuntimeError(f"discord.py {discord.__version__} is unchecked: re-read its reconnect path, then raise the pin")
+    descriptor = vars(DiscordWebSocket)["from_client"]
+    original = cast(Callable[..., Awaitable[DiscordWebSocket]], DiscordWebSocket.from_client)
+
+    async def dial(_cls: type[DiscordWebSocket], client: discord.Client, **kwargs: object) -> DiscordWebSocket:
+        return await original(client, **{**kwargs, "gateway": None})
+
+    adapter = classmethod(dial)
     DiscordWebSocket.from_client = adapter  # type: ignore[method-assign, assignment]
     try:
         yield
@@ -186,6 +196,10 @@ class GatewayHandover:
         return continuation
 
     async def start(self, token: str, *, reconnect: bool) -> None:
+        with dial_main_gateway():
+            await self.serve(token, reconnect=reconnect)
+
+    async def serve(self, token: str, *, reconnect: bool) -> None:
         hold_state_lock()
         self.started = True
         await self.bot.login(token)
@@ -237,7 +251,6 @@ class GatewayHandover:
                     resume=True,
                     session=continuation.session_id,
                     sequence=continuation.sequence,
-                    gateway=URL(continuation.gateway),
                 )
                 self.bot.ws = socket
                 with use_first_connection(self.bot, socket):
@@ -503,7 +516,7 @@ class GatewayHandover:
         continuation = None
         user = self.bot.user
         if socket is not None and user is not None and socket.session_id and socket.sequence is not None:
-            continuation = GatewayContinuation(user.id, socket.session_id, socket.sequence, str(socket.gateway), {})
+            continuation = GatewayContinuation(user.id, socket.session_id, socket.sequence, {})
             if socket.open:
                 closing = asyncio.create_task(socket.close())
                 _done, remaining = await asyncio.wait({closing}, timeout=max(0, deadline - loop.time()))

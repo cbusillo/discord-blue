@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from typing import Any, cast
 import unittest
+from urllib.parse import urlsplit
 from unittest.mock import AsyncMock, Mock, patch
 
 from aiohttp import ClientSession, ClientWebSocketResponse, web, WSMsgType, WSCloseCode
@@ -27,6 +28,10 @@ from tests.fakes_agent_session import FakeWebSocket, make_hello
 from tests.test_session_cleanup_progress import wait_until
 
 
+# READY's resume_gateway_url names a regional host that Launchplane's bot egress does not allow.
+REGIONAL_GATEWAY = "wss://gateway-us-east1-b.discord.gg"
+
+
 class GatewayHandoverTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         self.folder = Path(self.enterContext(TemporaryDirectory()))
@@ -34,7 +39,7 @@ class GatewayHandoverTests(unittest.IsolatedAsyncioTestCase):
         self.bot = BlueBot(cast(Any, SimpleNamespace(discord=SimpleNamespace(guild_id=1, bot_channel_id=2))))
         await self.bot._async_setup_hook()
         self.addAsyncCleanup(self.bot.close)
-        self.continuation = GatewayContinuation(99, "inert-session", 40, "wss://gateway.discord.gg/", {})
+        self.continuation = GatewayContinuation(99, "inert-session", 40, {})
         self.continuation.save(self.bot.handover.path)
         self.guild = discord.Guild(
             state=self.bot._connection,
@@ -92,6 +97,8 @@ class GatewayHandoverTests(unittest.IsolatedAsyncioTestCase):
         self.peer: web.WebSocketResponse | None = None
         self.last_sequence = self.continuation.sequence
         self.closed_code: int | None = None
+        self.reconnect_after_ready = False
+        self.dialed: list[str] = []
         app = web.Application()
         app.router.add_get("/gateway", self.gateway)
         self.server = TestServer(app)
@@ -100,7 +107,8 @@ class GatewayHandoverTests(unittest.IsolatedAsyncioTestCase):
         self.http = ClientSession()
         self.addAsyncCleanup(self.http.close)
 
-        async def connect(_url: str, **_kwargs: object) -> ClientWebSocketResponse:
+        async def connect(url: str, **_kwargs: object) -> ClientWebSocketResponse:
+            self.dialed.append(url)
             return await self.http.ws_connect(self.server.make_url("/gateway"))
 
         self.enterContext(patch.object(self.bot.http, "ws_connect", side_effect=connect))
@@ -139,8 +147,25 @@ class GatewayHandoverTests(unittest.IsolatedAsyncioTestCase):
                 self.identified = True
                 self.identified_event.set()
                 self.received.set()
+                if self.reconnect_after_ready:
+                    await peer.send_json({"op": DiscordWebSocket.DISPATCH, "s": 1, "t": "READY", "d": self.ready_payload()})
+                    await peer.send_json({"op": DiscordWebSocket.RECONNECT, "d": None})
         self.closed_code = peer.close_code
         return peer
+
+    def ready_payload(self) -> dict[str, Any]:
+        bot_id = str(self.continuation.bot_id)
+        return {
+            "v": 10,
+            "user": {"id": bot_id, "username": "inert", "discriminator": "0", "avatar": None, "global_name": None},
+            "guilds": [],
+            "session_id": "ready-session",
+            "resume_gateway_url": REGIONAL_GATEWAY,
+            "application": {"id": bot_id, "flags": 0},
+        }
+
+    def dialed_hosts(self) -> set[str | None]:
+        return {urlsplit(url).hostname for url in self.dialed}
 
     async def message(self) -> None:
         assert self.peer is not None
@@ -213,6 +238,33 @@ class GatewayHandoverTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(messages[0].id, messages[1].id)
         await self.bot.close()
         await asyncio.wait_for(task, 5)
+
+    async def test_op7_reconnect_resumes_through_main_gateway_not_readys_regional_host(self) -> None:
+        # Catches: a routine OP 7 sends the bot to READY's regional host, which the egress blocks, so it goes offline.
+        self.bot.handover.path.unlink()
+        self.reconnect_after_ready = True
+        task = self.begin()
+        self.assertTrue(await wait_until(lambda: self.resume_payload is not None))
+        assert self.resume_payload is not None
+        self.assertEqual(self.resume_payload["session_id"], "ready-session")
+        self.assertEqual(len(self.dialed), 2)
+        self.assertEqual(self.dialed_hosts(), {DiscordWebSocket.DEFAULT_GATEWAY.host})
+        await self.finish(task)
+
+    async def test_handover_resumes_through_main_gateway_when_checkpoint_names_regional_host(self) -> None:
+        # Catches: the release being replaced saved READY's regional host, and the new process dials it behind the egress.
+        value = json.loads(self.bot.handover.path.read_text())
+        value["gateway"] = REGIONAL_GATEWAY
+        self.bot.handover.path.write_text(json.dumps(value))
+        task = await self.start_bot()
+        self.assertEqual(self.dialed_hosts(), {DiscordWebSocket.DEFAULT_GATEWAY.host})
+        await self.finish(task)
+
+    async def test_unchecked_discord_py_version_refuses_to_connect(self) -> None:
+        # Catches: a discord.py upgrade landing without anyone re-reading the reconnect path the override depends on.
+        with patch.object(discord, "__version__", "0.0.0-inert"), self.assertRaisesRegex(RuntimeError, "0.0.0-inert"):
+            await asyncio.wait_for(self.bot.start("inert-token"), 2)
+        self.assertEqual(self.dialed, [])
 
     async def test_shutdown_finishes_received_work_before_saving_resumable_checkpoint(self) -> None:
         started, release, finished = asyncio.Event(), asyncio.Event(), asyncio.Event()

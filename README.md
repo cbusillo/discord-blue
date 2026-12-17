@@ -1029,6 +1029,12 @@ failure prevents replay. Checkpoints older than one minute are ignored. No
 Launchplane predecessor-identity contract is needed. Rolling back to a release
 without replay skips catch-up for that transition.
 
+Every Gateway connection, including reconnects, retries and this resume, dials
+`gateway.discord.gg` rather than the regional host Discord names in READY, so a
+network that allows only the main gateway keeps the bot online. The override is
+checked against one discord.py version; on any other version the bot refuses to
+start until its reconnect path is re-read and the pin raised.
+
 The successor rebuilds the SDK cache and resumes the
 Gateway session. Replies and approval reactions wait for the matching native
 session and request. Changed epochs cannot inherit old replies or approval
