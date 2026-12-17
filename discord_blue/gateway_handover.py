@@ -80,7 +80,9 @@ class GatewayContinuation:
         )
 
     def save(self, path: Path) -> None:
-        write_handover(path, {**self.__dict__, "saved_at": time.time()})
+        # Releases before cbusillo/discord-blue#443 require "gateway"; keep it until none is a rollback target.
+        legacy = {"gateway": str(DiscordWebSocket.DEFAULT_GATEWAY)}
+        write_handover(path, {**self.__dict__, **legacy, "saved_at": time.time()})
 
 
 def write_handover(path: Path, value: object) -> None:
