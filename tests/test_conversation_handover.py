@@ -53,9 +53,7 @@ class ConversationHandoverTests(unittest.IsolatedAsyncioTestCase):
         await old_socket.receive_json(timeout=2)
         await old.conversations.stop()
         path = self.folder / "continuation.json"
-        GatewayContinuation(self.bot.user.id, "inert-session", 1, "wss://gateway.discord.gg/", {}, old.conversations.export()).save(
-            path
-        )
+        GatewayContinuation(self.bot.user.id, "inert-session", 1, {}, old.conversations.export()).save(path)
         saved = GatewayContinuation.read(path, self.bot.user.id)
         successor = AgentSessionBridge(cast(Any, self.bot))
         successor.conversations.restore(saved.conversation)
