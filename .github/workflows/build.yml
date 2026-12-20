@@ -94,6 +94,7 @@ jobs:
         run: docker image rm "$QUALIFICATION_IMAGE" || true
 
   publish:
+    name: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'publish-production' || 'publish' }}
     needs: image
     if: needs.image.outputs.publish == 'true'
     permissions:
@@ -151,7 +152,9 @@ jobs:
           DISCORD_BLUE_COMPOSE_TEST_IMAGE="$PUBLISHED_IMAGE"
           export DISCORD_BLUE_COMPOSE_TEST_IMAGE
           "$HOME/.local/bin/uv" run --python 3.13 python -m unittest tests.test_runtime_compose -v
-      - name: Write artifact manifest
+      - name: >-
+          ${{ github.event_name == 'push' && github.ref == 'refs/heads/main'
+            && format('Production image {0}', steps.push.outputs.digest) || 'Write artifact manifest' }}
         env:
           SOURCE_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
           IMAGE_REFERENCE: ${{ needs.image.outputs.image_repository }}@${{ steps.push.outputs.digest }}
