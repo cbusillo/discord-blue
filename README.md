@@ -988,6 +988,9 @@ A push to `main`, including a PR merge, runs the canonical
 the image, then uploads `artifact-manifest-<run_attempt>` binding the source
 commit to the immutable registry digest. Launchplane reads that successful push
 run under its [artifact provenance contract](https://github.com/cbusillo/launchplane/blob/main/docs/artifact-provenance.md).
+On a push to `main`, the `publish-production` job also names the pushed digest
+in its `Production image sha256:…` step so Launchplane can verify the run
+anonymously.
 For a same-repository pull request to `main` by a person or the project’s
 Shiny Code App, Build publishes the tested merge under `pr-<number>`. The manifest names the head as
 `source_commit` and records the merge commit and tree under `test_merge`.
