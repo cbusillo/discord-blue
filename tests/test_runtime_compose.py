@@ -1,5 +1,6 @@
 """Opt-in artifact qualification: DISCORD_BLUE_COMPOSE_TEST_IMAGE selects a disposable built image."""
 
+import hashlib
 import json
 import os
 import subprocess
@@ -8,6 +9,8 @@ import time
 import unittest
 import uuid
 from pathlib import Path
+
+from discord_blue.release_delivery import HOOK_PATH
 
 
 @unittest.skipUnless(os.environ.get("DISCORD_BLUE_COMPOSE_TEST_IMAGE"), "requires an explicit disposable container image")
@@ -170,6 +173,73 @@ class RuntimeComposeTests(unittest.TestCase):
         )
         (stopped,) = json.loads(result.stdout)
         self.assertEqual(stopped["State"]["ExitCode"], 0)
+
+    def test_delivery_with_launchplane_next_inputs(self) -> None:
+        revision = os.environ.get("DISCORD_BLUE_IMAGE_TEST_REVISION", "")
+        hooks = Path(__file__).resolve().parents[1] / HOOK_PATH
+        hooks_sha256 = hashlib.sha256(hooks.read_bytes()).hexdigest()
+        runtime = {key: value for key, value in self.env.items() if key.startswith("DISCORD_BLUE_") or key.endswith("_TOKEN")}
+        result = subprocess.run(
+            [
+                "docker",
+                "run",
+                "--rm",
+                "--interactive",
+                "--network",
+                "none",
+                *(arg for key in runtime for arg in ("--env", key)),
+                self.env["LAUNCHPLANE_IMAGE_REFERENCE"],
+                "/app/.venv/bin/python",
+                "-",
+                revision,
+                hooks_sha256,
+            ],
+            env=self.env | runtime,
+            input=DELIVERY_PROBE,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+
+DELIVERY_PROBE = """
+import asyncio
+import os
+import sys
+from pathlib import Path
+
+from aiohttp import ClientSession
+
+from discord_blue.config import get_config
+from discord_blue.doodads.agent_session.bridge import AgentSessionBridge
+from discord_blue.plugs.discord_plug import BlueBot
+
+async def check():
+    assert os.getuid() != 0
+    assert Path.home() == Path(os.environ["DISCORD_BLUE_STATE_DIR"])
+    config = get_config()
+    bridge = AgentSessionBridge(BlueBot(config))
+    await bridge.start()
+    try:
+        revision, hooks_sha256 = sys.argv[1:]
+        url = f"http://127.0.0.1:{config.agent_session.listen_port}/agent-session/delivery"
+        async with ClientSession() as client:
+            async with client.get(url) as response:
+                assert response.status == 401
+            headers = {"Authorization": "Bearer " + os.environ["AGENT_SESSION_TOKEN"]}
+            async with client.get(url, headers=headers) as response:
+                payload = await response.json()
+                if revision:
+                    assert response.status == 200, payload
+                    assert payload["target"] == {"revision": revision, "hooks_sha256": hooks_sha256}, payload
+                else:
+                    assert response.status == 503 and "target" not in payload, payload
+    finally:
+        await bridge.stop()
+
+asyncio.run(check())
+"""
 
 
 ENTRYPOINT_PROBE = """

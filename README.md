@@ -896,7 +896,11 @@ existing authenticated server connection origin. It does not call Launchplane,
 promote a release, or change server settings.
 
 `GET /agent-session/delivery` with the existing bridge bearer token reports the
-target and each registered Mac's receipt. `/health` separately reports
+target and each registered Mac's receipt. With no legacy runtime identity,
+delivery uses the exact source commit recorded inside the main Build image.
+Launchplane-next keeps testing credentials separate and exposes the bridge port
+to the Studio only from production. Published preview images carry no delivery
+commit. `/health` separately reports
 `components.local_delivery` as pending or delivered. Server health does not
 stand in for client delivery. A missing Mac, failed update, unavailable target,
 or unverified startup remains pending. The next scheduled reconciliation
