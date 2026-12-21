@@ -15,6 +15,10 @@ RUN uv sync --frozen --no-dev --python 3.13 \
     && install -m 755 docker/entrypoint.sh /usr/local/bin/discord-blue-entrypoint \
     && chown -R discord-blue:discord-blue /app
 
+ARG SOURCE_COMMIT
+LABEL org.opencontainers.image.revision=${SOURCE_COMMIT}
+RUN printf '%s' "$SOURCE_COMMIT" > /usr/local/share/discord-blue-revision
+
 VOLUME ["/var/lib/discord-blue"]
 EXPOSE 8787
 

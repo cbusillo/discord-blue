@@ -16,6 +16,7 @@ from unittest.mock import patch
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
+from discord_blue import release_delivery
 from discord_blue.doodads.agent_session.bridge import AgentSessionBridge
 from discord_blue.health import RUNTIME_IDENTITY_ENV
 from discord_blue.plugs.discord_plug import BlueBot
@@ -147,6 +148,30 @@ class ReleaseDeliveryTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ProductionSourceTests(unittest.TestCase):
+    def test_only_the_build_stamp_can_replace_an_absent_legacy_identity(self) -> None:
+        revision = "a" * 40
+        with tempfile.TemporaryDirectory() as directory:
+            stamp = Path(directory) / "revision"
+            with (
+                patch.object(release_delivery, "IMAGE_REVISION", stamp),
+                patch.dict(os.environ, {}, clear=True),
+            ):
+                with self.assertRaises(ValueError):
+                    production_delivery()
+                for invalid in ("", "short", "0" * 40):
+                    stamp.write_text(invalid)
+                    with self.assertRaises(ValueError):
+                        production_delivery()
+                stamp.write_text(revision)
+                self.assertEqual(production_delivery()["revision"], revision)
+                receipts = DeliveryReceipts(stamp.with_name("receipts.json"))
+                self.assertEqual(receipts.health(), {"status": "pending", "registered": 0, "pending": 0})
+                with patch.dict(os.environ, {"LAUNCHPLANE_SOURCE_GIT_REF": "b" * 40}), self.assertRaises(ValueError):
+                    production_delivery()
+                for invalid in ("", "{", "{}"):
+                    with patch.dict(os.environ, {RUNTIME_IDENTITY_ENV: invalid}), self.assertRaises(ValueError):
+                        production_delivery()
+
     def test_only_exact_gated_production_identity_selects_source(self) -> None:
         revision = "a" * 40
         identity: dict[str, Any] = {
