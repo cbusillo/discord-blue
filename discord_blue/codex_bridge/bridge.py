@@ -18,6 +18,7 @@ from typing import Any
 
 import aiohttp
 
+from discord_blue.agent_client import bridge_http_session
 from discord_blue.codex_bridge.config import BridgeConfig
 from discord_blue.codex_bridge.approvals import FILE_APPROVAL
 from discord_blue.codex_bridge.rpc import AppServerClient, RpcError, TransportError
@@ -66,7 +67,7 @@ class CodexBridge:
         self.late_status: dict[str, Json] = {}
 
     async def run(self) -> None:
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None, sock_connect=20)) as http:
+        async with bridge_http_session() as http:
             self.http = http
             while True:
                 try:

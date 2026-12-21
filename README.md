@@ -514,6 +514,12 @@ token_file = "~/.config/discord-blue/codex-bridge.token"  # mode 600; or set AGE
 # question_reader = ["/absolute/path/to/uv", "run", "/absolute/path/to/codex-skills/skills/supervisor/scripts/oq.py", "--owner", "DIRECTOR_LOGIN"]
 ```
 
+Set `server_url` to a stable DNS hostname so the Codex bridge and Claude
+channels can follow a server move. Each new WebSocket connection resolves the
+name through the system resolver, subject to its DNS cache and record TTL.
+After changing the configured URL, reload the Codex bridge and resume each
+existing Claude session once to pick it up.
+
 Keep `hello_timeout_seconds` above the server's 15-second pending-reply interval
 (default 300 seconds) so a thread-creation cooldown keeps the connection waiting.
 
@@ -684,7 +690,7 @@ installation and the channel launch command. `/session start` with `claude`
 starts a background session from Discord; see the
 [Codex bridge](#codex-bridge-runs-on-the-mac-next-to-codex).
 
-The channel reads the Codex bridge's `~/.config/discord-blue/codex-bridge.toml`
+The channel reads the [Codex bridge config](#codex-bridge-runs-on-the-mac-next-to-codex)
 (`server_url`, `token_file`, `allow_insecure_ws`, `hello_timeout_seconds`, `question_reader`); its host label is always
 `Claude Code on <host>`. With the plugin approved in managed settings,
 `--channels plugin:dui@discord-blue` loads it with no prompt, including for

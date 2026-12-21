@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import socket
 import unittest
 from dataclasses import asdict, dataclass
 from types import SimpleNamespace
@@ -16,7 +17,7 @@ from aiohttp.test_utils import TestServer
 from discord_blue.codex_bridge.session import ThreadSession
 from discord_blue.codex_bridge.rpc import RpcError, TransportError
 from discord_blue.claude_channel.session import ClaudeSession
-from discord_blue.agent_client import OUTBOX_LIMIT, AgentSessionClient, Json
+from discord_blue.agent_client import OUTBOX_LIMIT, AgentSessionClient, Json, bridge_http_session
 from tests.fakes_discord_blue import TOKEN, FakeDiscordBlue
 
 
@@ -172,6 +173,26 @@ class OutboxTests(unittest.IsolatedAsyncioTestCase):
 
 
 class HelloTests(unittest.IsolatedAsyncioTestCase):
+    async def test_reconnecting_resolves_the_bot_hostname_again(self) -> None:
+        discord = FakeDiscordBlue()
+        hostname = "bot.example.test"
+        loop = asyncio.get_running_loop()
+        async with await served(discord) as server, bridge_http_session() as http:
+            port = server.port
+            addresses = await loop.getaddrinfo(server.host, port, type=socket.SOCK_STREAM)
+            client = DroppingClient(Connection(f"ws://{hostname}:{port}/agent-session/connect"))
+            with patch.object(loop, "getaddrinfo", return_value=addresses) as resolve:
+                running = asyncio.create_task(client.run(http))
+                try:
+                    await discord.next("hello")
+                    await discord.sockets[0].close()
+                    await discord.next("hello")
+                finally:
+                    await client.stop()
+                    await asyncio.wait_for(running, 5)
+
+        self.assertEqual([lookup.args[:2] for lookup in resolve.await_args_list], [(hostname, port)] * 2)
+
     async def test_the_reason_discord_blue_refuses_a_session_is_logged(self) -> None:
         async def refuse(request: web.Request) -> web.WebSocketResponse:
             websocket = web.WebSocketResponse()
