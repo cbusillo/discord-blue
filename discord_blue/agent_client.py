@@ -36,6 +36,13 @@ SESSION_END_TIMEOUT_SECONDS = 2
 CLOSED_MESSAGES = {aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSING, aiohttp.WSMsgType.CLOSED}
 
 
+def bridge_http_session() -> aiohttp.ClientSession:
+    return aiohttp.ClientSession(
+        connector=aiohttp.TCPConnector(use_dns_cache=False),
+        timeout=aiohttp.ClientTimeout(total=None, sock_connect=20),
+    )
+
+
 class ConnectionConfig(Protocol):
     @property
     def server_url(self) -> str: ...

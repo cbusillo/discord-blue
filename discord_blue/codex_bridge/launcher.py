@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 import aiohttp
 
-from discord_blue.agent_client import Rejected
+from discord_blue.agent_client import Rejected, bridge_http_session
 from discord_blue.codex_bridge.accounts import LaunchAccount, launch_accounts
 from discord_blue.codex_bridge.bridge import CodexBridge
 from discord_blue.codex_bridge.config import BridgeConfig, socket_for_home
@@ -280,5 +280,5 @@ class MacLauncher:
 
 
 async def run_launcher(config: BridgeConfig, live: LiveBridges, supervisor_config: Path | None = None) -> None:
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None, sock_connect=20)) as http:
+    async with bridge_http_session() as http:
         await MacLauncher(config, live, supervisor_config).run_forever(http)
