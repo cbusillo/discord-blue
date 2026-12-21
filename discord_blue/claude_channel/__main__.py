@@ -11,8 +11,7 @@ import sys
 from contextlib import suppress
 from pathlib import Path
 
-import aiohttp
-
+from discord_blue.agent_client import bridge_http_session
 from discord_blue.claude_channel.mcp import LINE_LIMIT, ChannelServer, Json, Output
 from discord_blue.claude_channel.conversation import CMConversation, INSTRUCTIONS as CM_INSTRUCTIONS, REPLY_TOOL
 from discord_blue.claude_channel.session import HOOK_TOOL, ClaudeSession, Identity, host_label
@@ -64,7 +63,7 @@ async def run_channel(
     else:
         session = ClaudeSession(config, identity, server.notify)
     server.add_tool(HOOK_TOOL, session.on_hook_call)
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None, sock_connect=20)) as http:
+    async with bridge_http_session() as http:
         mirror = asyncio.create_task(session.run(http), name="claude-channel-session")
         try:
             # Claude Code closes stdin when the session ends (/exit); session_end closes the thread now.
