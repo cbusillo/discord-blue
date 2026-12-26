@@ -1,0 +1,98 @@
+from __future__ import annotations
+
+import unittest
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from typing import Any, cast
+from unittest.mock import AsyncMock
+
+import discord
+from discord.utils import time_snowflake
+
+from discord_blue.config import DiscordConfig
+
+# noinspection PyProtectedMember
+from discord_blue.doodads._doodad_setup import SetupDoodad
+from tests.discord_client import OPERATOR_ID, discord_client
+from tests.fake_discord import BOT_ID, GUILD_ID, PARENT_ID, FakeDiscord, FakeMessage
+
+NOW = datetime.now(UTC)
+WEBHOOK_ID = 70
+BULK_DELETE = ("POST", "/channels/{channel}/messages/bulk-delete")
+SINGLE_DELETE = ("DELETE", "/channels/{channel}/messages/{message}")
+
+
+def posted(age: timedelta, content: str, author_id: int = OPERATOR_ID, webhook_id: int | None = None) -> FakeMessage:
+    return FakeMessage(time_snowflake(NOW - age), PARENT_ID, content, author_id=author_id, webhook_id=webhook_id)
+
+
+def alert(age: timedelta) -> FakeMessage:
+    return posted(age, "alert", WEBHOOK_ID, WEBHOOK_ID)
+
+
+class ClearCommandTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self.fake = FakeDiscord()
+
+    async def clear(self, scope: str, *, include_old: bool = False, elsewhere: bool = False) -> SimpleNamespace:
+        config: Any = SimpleNamespace(discord=DiscordConfig())
+        config.discord.guild_id = GUILD_ID
+        async with discord_client(self.fake, config, {}, []) as bot:
+            channel = bot.get_channel(PARENT_ID)
+            assert isinstance(channel, discord.TextChannel)
+            bot.bot_channel = cast(Any, SimpleNamespace(id=PARENT_ID + 1)) if elsewhere else channel
+            interaction = SimpleNamespace(channel=channel, created_at=NOW, response=AsyncMock(), followup=AsyncMock())
+            command: Any = SetupDoodad(bot).clear_command
+            await command.callback(command.binding, interaction, scope, include_old)
+        return interaction
+
+    def contents(self) -> list[str]:
+        return [message.content for message in self.fake.parent_messages]
+
+    async def test_every_recent_alert_goes_in_batches_and_other_posts_stay(self) -> None:
+        self.fake.parent_messages = [
+            alert(timedelta(days=20)),
+            posted(timedelta(hours=9), "important"),
+            *(alert(timedelta(hours=8, seconds=-second)) for second in range(230)),
+            posted(timedelta(hours=1), "session card", BOT_ID),
+            posted(timedelta(minutes=30), "command reply", BOT_ID, BOT_ID),
+            alert(timedelta(minutes=-1)),
+        ]
+
+        interaction = await self.clear("alerts")
+
+        self.assertEqual(["alert", "important", "session card", "command reply", "alert"], self.contents())
+        self.assertNotIn(SINGLE_DELETE, self.fake.requests)
+        self.assertEqual(3, self.fake.requests.count(BULK_DELETE))
+        interaction.followup.send.assert_awaited_once_with("Cleared 230 messages.", ephemeral=True)
+
+    async def test_old_posts_go_one_at_a_time_when_asked_for(self) -> None:
+        self.fake.parent_messages = [
+            alert(timedelta(days=20)),
+            alert(timedelta(days=14, seconds=-1)),
+            *(alert(timedelta(hours=hour)) for hour in (3, 2)),
+        ]
+
+        await self.clear("alerts", include_old=True)
+
+        self.assertEqual([], self.contents())
+        self.assertEqual(2, self.fake.requests.count(SINGLE_DELETE))
+
+    async def test_bot_scope_keeps_everyone_elses_posts(self) -> None:
+        self.fake.parent_messages = [
+            posted(timedelta(hours=3), "person"),
+            alert(timedelta(hours=2)),
+            posted(timedelta(hours=1), "bot", BOT_ID),
+        ]
+
+        await self.clear("bot")
+
+        self.assertEqual(["person", "alert"], self.contents())
+
+    async def test_another_channel_is_left_alone(self) -> None:
+        self.fake.parent_messages = [alert(timedelta(hours=1))]
+
+        interaction = await self.clear("all", elsewhere=True)
+
+        self.assertEqual(["alert"], self.contents())
+        interaction.response.send_message.assert_awaited_once()

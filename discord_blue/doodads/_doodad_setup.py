@@ -1,4 +1,5 @@
 import logging
+from datetime import timedelta
 from pathlib import Path
 from typing import ClassVar
 
@@ -13,6 +14,8 @@ from discord_blue.plugs.discord import checks
 from discord_blue.plugs.discord_plug import BlueBot
 
 logger = logging.getLogger(__name__)
+
+BATCH_DELETE_AGE = timedelta(days=13)
 
 
 class SetupDoodad(commands.Cog):
@@ -47,33 +50,52 @@ class SetupDoodad(commands.Cog):
         await context.send(f"Loaded {len(tree_sync)} commands")
 
     CLEAR_CHOICES: ClassVar[list[app_commands.Choice[str]]] = [
-        app_commands.Choice(name="All", value="all"),
+        app_commands.Choice(name="Alerts", value="alerts"),
         app_commands.Choice(name="Bot", value="bot"),
+        app_commands.Choice(name="All", value="all"),
     ]
 
-    @app_commands.command(name="clear")
+    @app_commands.command(name="clear", description="Clear the bot channel")
+    @app_commands.describe(
+        scope="Alerts: posts from Launchplane and other services. Bot: this bot's own posts. All: everything.",
+        include_old="Also delete posts older than 13 days, one at a time. This is slow.",
+    )
     @app_commands.choices(scope=CLEAR_CHOICES)
     @checks.has_employee_role()
-    async def clear_command(self, interaction: discord.Interaction[BlueBot], scope: str) -> None:
-        if not isinstance(interaction.channel, discord.TextChannel):
+    async def clear_command(self, interaction: discord.Interaction[BlueBot], scope: str, include_old: bool = False) -> None:
+        channel = interaction.channel
+        if not isinstance(channel, discord.TextChannel) or channel.id != self.bot.bot_channel.id:
+            await interaction.response.send_message("Cannot use in this channel", ephemeral=True)
             return
-        if not interaction.channel:
+        await interaction.response.defer(ephemeral=True)
+        oldest_batchable = interaction.created_at - BATCH_DELETE_AGE
+
+        def in_scope(message: discord.Message) -> bool:
+            return self._is_in_clear_scope(message, scope)
+
+        recent = await channel.purge(
+            limit=None, check=in_scope, before=interaction.created_at, after=oldest_batchable, oldest_first=False
+        )
+        if not include_old:
+            await self._report_cleared(interaction, f"Cleared {len(recent)} messages.")
             return
-        if interaction.channel.id != self.bot.bot_channel.id:
-            await interaction.channel.send("Cannot use in this channel")
-            return
-        temp_message = await interaction.channel.send(f"Clearing messages from {scope}")
-        if isinstance(interaction.response, discord.InteractionResponse):
-            await interaction.response.defer()
-        if scope == "bot":
-            async for message in interaction.channel.history():
-                if message.author == self.bot.user and message != temp_message:
-                    await message.delete()
-        elif scope == "all":
-            async for message in interaction.channel.history():
-                if message != temp_message:
-                    await message.delete()
-        await temp_message.delete()
+        await self._report_cleared(interaction, f"Cleared {len(recent)} recent messages. Deleting older ones, one at a time.")
+        old = await channel.purge(limit=None, check=in_scope, before=oldest_batchable, oldest_first=False, bulk=False)
+        await self._report_cleared(interaction, f"Cleared {len(old)} older messages.")
+
+    def _is_in_clear_scope(self, message: discord.Message, scope: str) -> bool:
+        is_from_this_bot = message.author == self.bot.user
+        if scope == "alerts":
+            return message.webhook_id is not None and not is_from_this_bot
+        return scope == "all" or is_from_this_bot
+
+    @staticmethod
+    async def _report_cleared(interaction: discord.Interaction[BlueBot], report: str) -> None:
+        logger.info(report)
+        try:
+            await interaction.followup.send(report, ephemeral=True)
+        except discord.HTTPException:
+            logger.warning("Discord no longer accepted a reply to the clear command")
 
 
 @app_commands.default_permissions(administrator=True)
