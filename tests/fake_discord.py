@@ -43,6 +43,7 @@ class FakeMessage:
     reactions: list[tuple[str, int]] = field(default_factory=list)
     components: list[Json] = field(default_factory=list)
     flags: int = 0
+    webhook_id: int | None = None
 
     def payload(self) -> Json:
         stamp = snowflake_time(self.id).isoformat()
@@ -64,6 +65,7 @@ class FakeMessage:
             "embeds": [],
             "pinned": False,
             "type": 0,
+            **({"webhook_id": str(self.webhook_id)} if self.webhook_id is not None else {}),
         }
 
 
@@ -206,6 +208,7 @@ class FakeDiscord:
         ("DELETE", "/channels/{channel}/messages/{message}"),
         ("GET", "/channels/{channel}/messages"),
         ("POST", "/channels/{channel}/messages"),
+        ("POST", "/channels/{channel}/messages/bulk-delete"),
         ("POST", "/channels/{channel}/typing"),
         ("GET", "/channels/{channel}/thread-members"),
         ("PUT", "/channels/{channel}/thread-members/{member}"),
@@ -303,6 +306,10 @@ class FakeDiscord:
             self.notify(created)
             return 201, created.payload()
         messages = self.parent_messages if thread is None else thread.messages
+        if template == "/channels/{channel}/messages/bulk-delete":
+            chosen = {int(message) for message in body["messages"]}
+            messages[:] = [message for message in messages if message.id not in chosen]
+            return 204, None
         if template == "/channels/{channel}/messages" and method == "POST":
             if body.get("flags", 0) & (1 << 15) and body.get("content"):
                 return 400, {"message": "Content is unavailable on Components V2 messages", "code": 50035}

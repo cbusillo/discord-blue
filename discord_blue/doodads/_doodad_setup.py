@@ -1,4 +1,5 @@
 import logging
+from datetime import timedelta
 from pathlib import Path
 from typing import ClassVar
 
@@ -13,6 +14,8 @@ from discord_blue.plugs.discord import checks
 from discord_blue.plugs.discord_plug import BlueBot
 
 logger = logging.getLogger(__name__)
+
+BULK_DELETE_AGE = timedelta(days=14)
 
 
 class SetupDoodad(commands.Cog):
@@ -47,33 +50,45 @@ class SetupDoodad(commands.Cog):
         await context.send(f"Loaded {len(tree_sync)} commands")
 
     CLEAR_CHOICES: ClassVar[list[app_commands.Choice[str]]] = [
-        app_commands.Choice(name="All", value="all"),
+        app_commands.Choice(name="Alerts", value="alerts"),
         app_commands.Choice(name="Bot", value="bot"),
+        app_commands.Choice(name="All", value="all"),
     ]
 
-    @app_commands.command(name="clear")
+    @app_commands.command(name="clear", description="Clear the bot channel")
+    @app_commands.describe(
+        scope="Alerts: posts from Launchplane and other services. Bot: this bot's own posts. All: everything.",
+        include_old="Also delete posts older than 14 days, one at a time. This is slow.",
+    )
     @app_commands.choices(scope=CLEAR_CHOICES)
     @checks.has_employee_role()
-    async def clear_command(self, interaction: discord.Interaction[BlueBot], scope: str) -> None:
-        if not isinstance(interaction.channel, discord.TextChannel):
+    async def clear_command(self, interaction: discord.Interaction[BlueBot], scope: str, include_old: bool = False) -> None:
+        channel = interaction.channel
+        if not isinstance(channel, discord.TextChannel) or channel.id != self.bot.bot_channel.id:
+            await interaction.response.send_message("Cannot use in this channel", ephemeral=True)
             return
-        if not interaction.channel:
-            return
-        if interaction.channel.id != self.bot.bot_channel.id:
-            await interaction.channel.send("Cannot use in this channel")
-            return
-        temp_message = await interaction.channel.send(f"Clearing messages from {scope}")
-        if isinstance(interaction.response, discord.InteractionResponse):
-            await interaction.response.defer()
-        if scope == "bot":
-            async for message in interaction.channel.history():
-                if message.author == self.bot.user and message != temp_message:
-                    await message.delete()
-        elif scope == "all":
-            async for message in interaction.channel.history():
-                if message != temp_message:
-                    await message.delete()
-        await temp_message.delete()
+        await interaction.response.defer(ephemeral=True)
+        deleted = await channel.purge(
+            limit=None,
+            check=lambda message: self._is_in_clear_scope(message, scope),
+            before=interaction.created_at,
+            after=None if include_old else interaction.created_at - BULK_DELETE_AGE,
+            oldest_first=False,
+        )
+        logger.info("Cleared %s messages from %s", len(deleted), scope)
+        await self._report_cleared(interaction, len(deleted))
+
+    def _is_in_clear_scope(self, message: discord.Message, scope: str) -> bool:
+        if scope == "alerts":
+            return message.webhook_id is not None
+        return scope == "all" or message.author == self.bot.user
+
+    @staticmethod
+    async def _report_cleared(interaction: discord.Interaction[BlueBot], count: int) -> None:
+        try:
+            await interaction.followup.send(f"Cleared {count} messages.", ephemeral=True)
+        except discord.HTTPException:
+            logger.warning("Cleared the channel after Discord stopped accepting a reply to the command")
 
 
 @app_commands.default_permissions(administrator=True)

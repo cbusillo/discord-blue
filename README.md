@@ -422,6 +422,19 @@ objects so the response remains parseable and non-secret. Optional
 `LAUNCHPLANE_SOURCE_GIT_REF` and `LAUNCHPLANE_IMAGE_REFERENCE` values are also
 echoed when present.
 
+## Clear the bot channel
+
+`/clear` works only in the bot channel, for people with the employee role. It
+deletes in batches of up to 100 until nothing recent is left, and tells only you
+how many posts went. Posts that arrive while it runs stay.
+
+- **Alerts:** posts from Launchplane and other services that use a webhook.
+- **Bot:** Discord Blue's own posts, including session cards.
+- **All:** everything, including posts from people.
+
+Discord allows batches only for posts less than 14 days old, so older ones stay.
+Set **include_old** to delete those too, one at a time.
+
 ## Session answers and dashboard
 
 Both harnesses render final answers in a compact Components V2 card. Long
