@@ -15,7 +15,7 @@ from discord_blue.plugs.discord_plug import BlueBot
 
 logger = logging.getLogger(__name__)
 
-BULK_DELETE_AGE = timedelta(days=14)
+BATCH_DELETE_AGE = timedelta(days=13)
 
 
 class SetupDoodad(commands.Cog):
@@ -58,7 +58,7 @@ class SetupDoodad(commands.Cog):
     @app_commands.command(name="clear", description="Clear the bot channel")
     @app_commands.describe(
         scope="Alerts: posts from Launchplane and other services. Bot: this bot's own posts. All: everything.",
-        include_old="Also delete posts older than 14 days, one at a time. This is slow.",
+        include_old="Also delete posts older than 13 days, one at a time. This is slow.",
     )
     @app_commands.choices(scope=CLEAR_CHOICES)
     @checks.has_employee_role()
@@ -68,27 +68,34 @@ class SetupDoodad(commands.Cog):
             await interaction.response.send_message("Cannot use in this channel", ephemeral=True)
             return
         await interaction.response.defer(ephemeral=True)
-        deleted = await channel.purge(
-            limit=None,
-            check=lambda message: self._is_in_clear_scope(message, scope),
-            before=interaction.created_at,
-            after=None if include_old else interaction.created_at - BULK_DELETE_AGE,
-            oldest_first=False,
+        oldest_batchable = interaction.created_at - BATCH_DELETE_AGE
+
+        def in_scope(message: discord.Message) -> bool:
+            return self._is_in_clear_scope(message, scope)
+
+        recent = await channel.purge(
+            limit=None, check=in_scope, before=interaction.created_at, after=oldest_batchable, oldest_first=False
         )
-        logger.info("Cleared %s messages from %s", len(deleted), scope)
-        await self._report_cleared(interaction, len(deleted))
+        if not include_old:
+            await self._report_cleared(interaction, f"Cleared {len(recent)} messages.")
+            return
+        await self._report_cleared(interaction, f"Cleared {len(recent)} recent messages. Deleting older ones, one at a time.")
+        old = await channel.purge(limit=None, check=in_scope, before=oldest_batchable, oldest_first=False, bulk=False)
+        await self._report_cleared(interaction, f"Cleared {len(old)} older messages.")
 
     def _is_in_clear_scope(self, message: discord.Message, scope: str) -> bool:
+        is_from_this_bot = message.author == self.bot.user
         if scope == "alerts":
-            return message.webhook_id is not None
-        return scope == "all" or message.author == self.bot.user
+            return message.webhook_id is not None and not is_from_this_bot
+        return scope == "all" or is_from_this_bot
 
     @staticmethod
-    async def _report_cleared(interaction: discord.Interaction[BlueBot], count: int) -> None:
+    async def _report_cleared(interaction: discord.Interaction[BlueBot], report: str) -> None:
+        logger.info(report)
         try:
-            await interaction.followup.send(f"Cleared {count} messages.", ephemeral=True)
+            await interaction.followup.send(report, ephemeral=True)
         except discord.HTTPException:
-            logger.warning("Cleared the channel after Discord stopped accepting a reply to the command")
+            logger.warning("Discord no longer accepted a reply to the clear command")
 
 
 @app_commands.default_permissions(administrator=True)

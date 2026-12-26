@@ -432,8 +432,9 @@ how many posts went. Posts that arrive while it runs stay.
 - **Bot:** Discord Blue's own posts, including session cards.
 - **All:** everything, including posts from people.
 
-Discord allows batches only for posts less than 14 days old, so older ones stay.
-Set **include_old** to delete those too, one at a time.
+Discord allows batches only for posts less than 14 days old, so posts older than
+13 days stay. Set **include_old** to delete those too, one at a time. If that takes
+more than 15 minutes, Discord drops the final count, but the deleting continues.
 
 ## Session answers and dashboard
 

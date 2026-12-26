@@ -10,6 +10,8 @@ import discord
 from discord.utils import time_snowflake
 
 from discord_blue.config import DiscordConfig
+
+# noinspection PyProtectedMember
 from discord_blue.doodads._doodad_setup import SetupDoodad
 from tests.discord_client import OPERATOR_ID, discord_client
 from tests.fake_discord import BOT_ID, GUILD_ID, PARENT_ID, FakeDiscord, FakeMessage
@@ -53,20 +55,21 @@ class ClearCommandTest(unittest.IsolatedAsyncioTestCase):
             posted(timedelta(hours=9), "important"),
             *(alert(timedelta(hours=8, seconds=-second)) for second in range(230)),
             posted(timedelta(hours=1), "session card", BOT_ID),
+            posted(timedelta(minutes=30), "command reply", BOT_ID, BOT_ID),
             alert(timedelta(minutes=-1)),
         ]
 
         interaction = await self.clear("alerts")
 
-        self.assertEqual(["alert", "important", "session card", "alert"], self.contents())
+        self.assertEqual(["alert", "important", "session card", "command reply", "alert"], self.contents())
         self.assertNotIn(SINGLE_DELETE, self.fake.requests)
         self.assertEqual(3, self.fake.requests.count(BULK_DELETE))
         interaction.followup.send.assert_awaited_once_with("Cleared 230 messages.", ephemeral=True)
 
-    async def test_old_posts_go_when_asked_for(self) -> None:
+    async def test_old_posts_go_one_at_a_time_when_asked_for(self) -> None:
         self.fake.parent_messages = [
             alert(timedelta(days=20)),
-            alert(timedelta(days=15)),
+            alert(timedelta(days=14, seconds=-1)),
             *(alert(timedelta(hours=hour)) for hour in (3, 2)),
         ]
 
