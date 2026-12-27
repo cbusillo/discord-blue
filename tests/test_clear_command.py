@@ -123,7 +123,7 @@ class ClearCommandTest(unittest.IsolatedAsyncioTestCase):
             posted(timedelta(hours=3), "person"),
             alert(timedelta(hours=2)),
             posted(timedelta(hours=1), "bot", BOT_ID),
-            posted(timedelta(minutes=-1), "after the command"),
+            posted(timedelta(milliseconds=-1), "after the command"),
         ]
 
     async def test_delete_clears_everything_from_before_the_command(self) -> None:
