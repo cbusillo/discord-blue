@@ -426,11 +426,12 @@ echoed when present.
 
 `/clear` works only in the bot channel, for people with the employee role. It
 deletes in batches of up to 100 until nothing recent is left, and tells only you
-how many posts went. Posts that arrive while it runs stay.
+how many posts went. Posts that arrive after you run the command stay.
 
 - **Alerts:** posts from Launchplane and other services that use a webhook.
 - **Bot:** Discord Blue's own posts, including session cards.
-- **All:** everything, including posts from people.
+- **All:** everything, including posts from people. It first asks only you "Delete
+  everything?" Cancel, or no answer within a minute, deletes nothing.
 
 Discord allows batches only for posts less than 14 days old, so posts older than
 13 days stay. Set **include_old** to delete those too, one at a time. If that takes

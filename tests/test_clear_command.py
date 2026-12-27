@@ -4,12 +4,13 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import discord
 from discord.utils import time_snowflake
 
 from discord_blue.config import DiscordConfig
+from discord_blue.doodads import _doodad_setup
 
 # noinspection PyProtectedMember
 from discord_blue.doodads._doodad_setup import SetupDoodad
@@ -34,14 +35,32 @@ class ClearCommandTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self.fake = FakeDiscord()
 
-    async def clear(self, scope: str, *, include_old: bool = False, elsewhere: bool = False) -> SimpleNamespace:
+    async def clear(
+        self, scope: str, *, include_old: bool = False, elsewhere: bool = False, click: str | None = None
+    ) -> SimpleNamespace:
         config: Any = SimpleNamespace(discord=DiscordConfig())
         config.discord.guild_id = GUILD_ID
         async with discord_client(self.fake, config, {}, []) as bot:
             channel = bot.get_channel(PARENT_ID)
             assert isinstance(channel, discord.TextChannel)
             bot.bot_channel = cast(Any, SimpleNamespace(id=PARENT_ID + 1)) if elsewhere else channel
-            interaction = SimpleNamespace(channel=channel, created_at=NOW, response=AsyncMock(), followup=AsyncMock())
+
+            async def answer(*_: object, view: discord.ui.View | None = None, **__: object) -> None:
+                if view is None:
+                    return
+                bot._connection.store_view(view)
+                for button in view.children:
+                    if isinstance(button, discord.ui.Button) and button.label == click:
+                        await button.callback(cast(Any, SimpleNamespace(response=AsyncMock())))
+
+            interaction = SimpleNamespace(
+                channel=channel,
+                created_at=NOW,
+                response=AsyncMock(),
+                followup=AsyncMock(),
+                edit_original_response=AsyncMock(),
+            )
+            interaction.response.send_message.side_effect = answer
             command: Any = SetupDoodad(bot).clear_command
             await command.callback(command.binding, interaction, scope, include_old)
         return interaction
@@ -88,6 +107,38 @@ class ClearCommandTest(unittest.IsolatedAsyncioTestCase):
         await self.clear("bot")
 
         self.assertEqual(["person", "alert"], self.contents())
+
+    async def test_only_all_asks_first_and_only_the_person_who_ran_it_sees_it(self) -> None:
+        for scope, asks in (("alerts", False), ("bot", False), ("all", True)):
+            with self.subTest(scope):
+                interaction = await self.clear(scope, click="Cancel")
+                self.assertEqual(asks, interaction.response.send_message.await_count == 1)
+                if asks:
+                    self.assertTrue(interaction.response.send_message.await_args.kwargs["ephemeral"])
+
+    @staticmethod
+    def everyones_posts() -> list[FakeMessage]:
+        return [
+            posted(timedelta(days=20), "old"),
+            posted(timedelta(hours=3), "person"),
+            alert(timedelta(hours=2)),
+            posted(timedelta(hours=1), "bot", BOT_ID),
+            posted(timedelta(minutes=-1), "after the command"),
+        ]
+
+    async def test_delete_clears_everything_from_before_the_command(self) -> None:
+        for include_old, kept in ((False, ["old", "after the command"]), (True, ["after the command"])):
+            with self.subTest(include_old=include_old):
+                self.fake.parent_messages = self.everyones_posts()
+                await self.clear("all", include_old=include_old, click="Delete")
+                self.assertEqual(kept, self.contents())
+
+    async def test_cancel_or_no_answer_deletes_nothing(self) -> None:
+        for click in ("Cancel", None):
+            with self.subTest(click=click), patch.object(_doodad_setup, "CONFIRM_SECONDS", 0.05):
+                self.fake.parent_messages = self.everyones_posts()
+                await self.clear("all", include_old=True, click=click)
+                self.assertEqual(5, len(self.fake.parent_messages))
 
     async def test_another_channel_is_left_alone(self) -> None:
         self.fake.parent_messages = [alert(timedelta(hours=1))]

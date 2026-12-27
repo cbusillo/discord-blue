@@ -1,7 +1,7 @@
 import logging
 from datetime import timedelta
 from pathlib import Path
-from typing import ClassVar
+from typing import ClassVar, Self
 
 import discord
 from discord import app_commands
@@ -16,6 +16,24 @@ from discord_blue.plugs.discord_plug import BlueBot
 logger = logging.getLogger(__name__)
 
 BATCH_DELETE_AGE = timedelta(days=13)
+CONFIRM_SECONDS = 60
+
+
+class ConfirmDeleteEverything(discord.ui.View):
+    def __init__(self) -> None:
+        super().__init__(timeout=CONFIRM_SECONDS)
+        self.confirmed = False
+
+    @discord.ui.button(label="Delete", style=discord.ButtonStyle.danger)
+    async def delete(self, interaction: discord.Interaction[BlueBot], _: discord.ui.Button[Self]) -> None:
+        self.confirmed = True
+        self.stop()
+        await interaction.response.edit_message(content="Deleting everything.", view=None)
+
+    @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary)
+    async def cancel(self, interaction: discord.Interaction[BlueBot], _: discord.ui.Button[Self]) -> None:
+        self.stop()
+        await interaction.response.edit_message(content="Cancelled. Nothing was deleted.", view=None)
 
 
 class SetupDoodad(commands.Cog):
@@ -67,7 +85,10 @@ class SetupDoodad(commands.Cog):
         if not isinstance(channel, discord.TextChannel) or channel.id != self.bot.bot_channel.id:
             await interaction.response.send_message("Cannot use in this channel", ephemeral=True)
             return
-        await interaction.response.defer(ephemeral=True)
+        if scope != "all":
+            await interaction.response.defer(ephemeral=True)
+        elif not await self._confirm_delete_everything(interaction):
+            return
         oldest_batchable = interaction.created_at - BATCH_DELETE_AGE
 
         def in_scope(message: discord.Message) -> bool:
@@ -82,6 +103,15 @@ class SetupDoodad(commands.Cog):
         await self._report_cleared(interaction, f"Cleared {len(recent)} recent messages. Deleting older ones, one at a time.")
         old = await channel.purge(limit=None, check=in_scope, before=oldest_batchable, oldest_first=False, bulk=False)
         await self._report_cleared(interaction, f"Cleared {len(old)} older messages.")
+
+    @staticmethod
+    async def _confirm_delete_everything(interaction: discord.Interaction[BlueBot]) -> bool:
+        confirmation = ConfirmDeleteEverything()
+        await interaction.response.send_message("Delete everything?", view=confirmation, ephemeral=True)
+        timed_out = await confirmation.wait()
+        if timed_out:
+            await interaction.edit_original_response(content="No answer. Nothing was deleted.", view=None)
+        return confirmation.confirmed
 
     def _is_in_clear_scope(self, message: discord.Message, scope: str) -> bool:
         is_from_this_bot = message.author == self.bot.user
