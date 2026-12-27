@@ -1,7 +1,7 @@
 import logging
 from datetime import timedelta
 from pathlib import Path
-from typing import ClassVar, Self
+from typing import Any, ClassVar, Self
 
 import discord
 from discord import app_commands
@@ -24,13 +24,16 @@ class ConfirmDeleteEverything(discord.ui.View):
         super().__init__(timeout=CONFIRM_SECONDS)
         self.confirmed = False
 
+    async def interaction_check(self, _: discord.Interaction[Any]) -> bool:
+        return not self.is_finished()
+
     @discord.ui.button(label="Delete", style=discord.ButtonStyle.danger)
     async def delete(self, interaction: discord.Interaction[BlueBot], _: discord.ui.Button[Self]) -> None:
         self.confirmed = True
         self.stop()
         await interaction.response.edit_message(content="Deleting everything.", view=None)
 
-    @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary)
+    @discord.ui.button(label="Cancel")
     async def cancel(self, interaction: discord.Interaction[BlueBot], _: discord.ui.Button[Self]) -> None:
         self.stop()
         await interaction.response.edit_message(content="Cancelled. Nothing was deleted.", view=None)

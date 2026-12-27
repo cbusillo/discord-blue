@@ -36,7 +36,7 @@ class ClearCommandTest(unittest.IsolatedAsyncioTestCase):
         self.fake = FakeDiscord()
 
     async def clear(
-        self, scope: str, *, include_old: bool = False, elsewhere: bool = False, click: str | None = None
+        self, scope: str, *, include_old: bool = False, elsewhere: bool = False, clicks: tuple[str, ...] = ()
     ) -> SimpleNamespace:
         config: Any = SimpleNamespace(discord=DiscordConfig())
         config.discord.guild_id = GUILD_ID
@@ -49,9 +49,9 @@ class ClearCommandTest(unittest.IsolatedAsyncioTestCase):
                 if view is None:
                     return
                 bot._connection.store_view(view)
-                for button in view.children:
-                    if isinstance(button, discord.ui.Button) and button.label == click:
-                        await button.callback(cast(Any, SimpleNamespace(response=AsyncMock())))
+                buttons = {button.label: button for button in view.children if isinstance(button, discord.ui.Button)}
+                for click in clicks:
+                    view._dispatch_item(buttons[click], cast(Any, SimpleNamespace(data={}, response=AsyncMock())))
 
             interaction = SimpleNamespace(
                 channel=channel,
@@ -111,7 +111,7 @@ class ClearCommandTest(unittest.IsolatedAsyncioTestCase):
     async def test_only_all_asks_first_and_only_the_person_who_ran_it_sees_it(self) -> None:
         for scope, asks in (("alerts", False), ("bot", False), ("all", True)):
             with self.subTest(scope):
-                interaction = await self.clear(scope, click="Cancel")
+                interaction = await self.clear(scope, clicks=("Cancel",))
                 self.assertEqual(asks, interaction.response.send_message.await_count == 1)
                 if asks:
                     self.assertTrue(interaction.response.send_message.await_args.kwargs["ephemeral"])
@@ -130,15 +130,18 @@ class ClearCommandTest(unittest.IsolatedAsyncioTestCase):
         for include_old, kept in ((False, ["old", "after the command"]), (True, ["after the command"])):
             with self.subTest(include_old=include_old):
                 self.fake.parent_messages = self.everyones_posts()
-                await self.clear("all", include_old=include_old, click="Delete")
+                await self.clear("all", include_old=include_old, clicks=("Delete",))
                 self.assertEqual(kept, self.contents())
 
     async def test_cancel_or_no_answer_deletes_nothing(self) -> None:
-        for click in ("Cancel", None):
-            with self.subTest(click=click), patch.object(_doodad_setup, "CONFIRM_SECONDS", 0.05):
+        cases: list[tuple[tuple[str, ...], bool]] = [(("Cancel",), False), (("Cancel", "Delete"), False), ((), True)]
+        for clicks, times_out in cases:
+            with self.subTest(clicks=clicks), patch.object(_doodad_setup, "CONFIRM_SECONDS", 0.5):
                 self.fake.parent_messages = self.everyones_posts()
-                await self.clear("all", include_old=True, click=click)
-                self.assertEqual(5, len(self.fake.parent_messages))
+                before = self.contents()
+                interaction = await self.clear("all", include_old=True, clicks=clicks)
+                self.assertEqual(before, self.contents())
+                self.assertEqual(times_out, interaction.edit_original_response.await_count == 1)
 
     async def test_another_channel_is_left_alone(self) -> None:
         self.fake.parent_messages = [alert(timedelta(hours=1))]
