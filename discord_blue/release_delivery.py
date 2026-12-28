@@ -9,8 +9,6 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from discord_blue.health import RUNTIME_IDENTITY_ENV, runtime_identity, source_git_ref
-
 IMAGE_REVISION = Path("/usr/local/share/discord-blue-revision")
 HOOK_PATH = Path("claude-plugin/dui/hooks/hooks.json")
 BRIDGE_LABEL = "com.shinycomputers.discord-blue-codex-bridge"
@@ -43,43 +41,18 @@ def replace_link(path: Path, target: Path) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def delivery_revision() -> str | None:
-    if RUNTIME_IDENTITY_ENV not in os.environ:
-        try:
-            revision = IMAGE_REVISION.read_text(encoding="utf-8")
-        except FileNotFoundError as error:
-            raise ValueError("Verified image source is unavailable") from error
-        if re.fullmatch(r"[0-9a-f]{40}", revision) is None or revision == "0" * 40:
-            raise ValueError("Verified image source is unavailable")
-        if source_git_ref() not in (None, revision):
-            raise ValueError("Runtime source conflicts with the image source")
-        return revision
-
-    identity = runtime_identity() or {}
-    revision = identity.get("source_git_ref", "")
-    instance = identity.get("instance")
-    kind = identity.get("environment_kind", "stable")
-    if (
-        identity.get("product") != "discord-blue"
-        or not isinstance(instance, str)
-        or not instance.strip()
-        or (kind == "stable" and instance not in {"prod", "testing"})
-        or kind not in {"stable", "preview"}
-        or not identity.get("deployment_record_id")
-        or not identity.get("artifact_id")
-        or not isinstance(revision, str)
-        or re.fullmatch(r"[0-9a-f]{40}", revision) is None
-        or revision != source_git_ref()
-    ):
-        raise ValueError("Verified production source is unavailable")
-    return revision if instance == "prod" and kind == "stable" else None
+def delivery_revision() -> str:
+    try:
+        revision = IMAGE_REVISION.read_text(encoding="utf-8")
+    except FileNotFoundError as error:
+        raise ValueError("Verified image source is unavailable") from error
+    if re.fullmatch(r"[0-9a-f]{40}", revision) is None or revision == "0" * 40:
+        raise ValueError("Verified image source is unavailable")
+    return revision
 
 
 def production_delivery() -> dict[str, str]:
-    revision = delivery_revision()
-    if revision is None:
-        raise ValueError("Only production requests local delivery")
-    return delivery_target(revision)
+    return delivery_target(delivery_revision())
 
 
 def delivery_target(revision: str) -> dict[str, str]:
@@ -118,10 +91,7 @@ class DeliveryReceipts:
 
     def health(self) -> dict[str, Any]:
         try:
-            revision = delivery_revision()
-            if revision is None:
-                return {"status": "not_applicable"}
-            delivery = self.status(delivery_target(revision))
+            delivery = self.status(production_delivery())
             return {
                 "status": delivery["status"],
                 "registered": len(delivery["clients"]),

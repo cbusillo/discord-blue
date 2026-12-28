@@ -27,7 +27,7 @@ def write_manifest(
 
 
 def publication_identity(source_commit: str, repository: str, image_reference: str) -> tuple[str, str]:
-    """Validate the identity shared by publication and legacy delivery."""
+    """Validate the published image's identity."""
     image_repository = image_metadata(source_commit, repository).image
     image, separator, digest = image_reference.partition("@")
     if not separator or image != image_repository or re.fullmatch(r"sha256:[0-9a-f]{64}", digest) is None:

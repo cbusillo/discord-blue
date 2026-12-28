@@ -79,16 +79,14 @@ jobs:
           build-args: SOURCE_COMMIT=${{ github.sha }}
           tags: ${{ steps.image.outputs.tag_sha }}
           cache-from: type=registry,ref=${{ steps.image.outputs.cache }}
-      - name: Set up Docker Compose
-        uses: docker/setup-compose-action@54042514f505b273907334ae2b9cdbb9a0213c1a # v2
-      - name: Qualify managed runtime Compose
+      - name: Qualify runtime image
         env:
           QUALIFICATION_IMAGE: ${{ steps.image.outputs.tag_sha }}
           DISCORD_BLUE_IMAGE_TEST_REVISION: ${{ github.sha }}
         run: |
-          DISCORD_BLUE_COMPOSE_TEST_IMAGE="$(docker image inspect --format '{{.Id}}' "$QUALIFICATION_IMAGE")"
-          export DISCORD_BLUE_COMPOSE_TEST_IMAGE
-          "$HOME/.local/bin/uv" run --python 3.13 python -m unittest tests.test_runtime_compose -v
+          DISCORD_BLUE_TEST_IMAGE="$(docker image inspect --format '{{.Id}}' "$QUALIFICATION_IMAGE")"
+          export DISCORD_BLUE_TEST_IMAGE
+          "$HOME/.local/bin/uv" run --python 3.13 python -m unittest tests.test_runtime_image -v
       - name: Remove qualification image
         if: always()
         env:
@@ -143,8 +141,6 @@ jobs:
             ${{ github.event_name != 'pull_request' && needs.image.outputs.tag_main || '' }}
           cache-from: type=registry,ref=${{ needs.image.outputs.cache }}
           cache-to: ${{ github.event_name != 'pull_request' && format('type=registry,ref={0},mode=max', needs.image.outputs.cache) || '' }}
-      - name: Set up Docker Compose
-        uses: docker/setup-compose-action@54042514f505b273907334ae2b9cdbb9a0213c1a # v2
       - name: Qualify published runtime image
         env:
           PUBLISHED_IMAGE: ${{ needs.image.outputs.image_repository }}@${{ steps.push.outputs.digest }}
@@ -153,9 +149,9 @@ jobs:
           curl -LsSf https://astral.sh/uv/install.sh | sh
           docker pull "$PUBLISHED_IMAGE"
           docker logout ghcr.io
-          DISCORD_BLUE_COMPOSE_TEST_IMAGE="$PUBLISHED_IMAGE"
-          export DISCORD_BLUE_COMPOSE_TEST_IMAGE
-          "$HOME/.local/bin/uv" run --python 3.13 python -m unittest tests.test_runtime_compose -v
+          DISCORD_BLUE_TEST_IMAGE="$PUBLISHED_IMAGE"
+          export DISCORD_BLUE_TEST_IMAGE
+          "$HOME/.local/bin/uv" run --python 3.13 python -m unittest tests.test_runtime_image -v
       - name: >-
           ${{ github.event_name == 'push' && github.ref == 'refs/heads/main'
             && format('Production image {0}', steps.push.outputs.digest) || 'Write artifact manifest' }}

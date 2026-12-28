@@ -11,7 +11,6 @@
     "containerEntrypoint": "docker/entrypoint.sh",
     "dockerignore": ".dockerignore",
     "compose": "docker-compose.yml",
-    "runtimeCompose": "compose.runtime.yml",
     "systemdService": "discord-blue.service",
     "bridgeDelivery": "scripts/deliver_bridges.py",
     "bridgeReleaseReconciliation": "scripts/reconcile_bridge_delivery.py",
@@ -67,7 +66,6 @@
   },
   "importantWorkflows": [
     "Build",
-    "Read Build publication",
     "CodeQL",
     "Dependency Graph",
     "Dependabot Updates"
@@ -88,7 +86,7 @@
     "watchSkill": "babysit-pr"
   },
   "relatedRepos": [
-    "cbusillo/launchplane"
+    "cbusillo/launchplane-next"
   ],
   "githubSignals": {
     "postMerge": {
