@@ -18,7 +18,6 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from discord_blue import release_delivery
 from discord_blue.doodads.agent_session.bridge import AgentSessionBridge
-from discord_blue.health import RUNTIME_IDENTITY_ENV
 from discord_blue.plugs.discord_plug import BlueBot
 from discord_blue.release_delivery import (
     BRIDGES,
@@ -148,68 +147,22 @@ class ReleaseDeliveryTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ProductionSourceTests(unittest.TestCase):
-    def test_only_the_build_stamp_can_replace_an_absent_legacy_identity(self) -> None:
+    def test_only_a_valid_build_stamp_selects_the_source(self) -> None:
         revision = "a" * 40
         with tempfile.TemporaryDirectory() as directory:
             stamp = Path(directory) / "revision"
-            with (
-                patch.object(release_delivery, "IMAGE_REVISION", stamp),
-                patch.dict(os.environ, {}, clear=True),
-            ):
+            receipts = DeliveryReceipts(stamp.with_name("receipts.json"))
+            with patch.object(release_delivery, "IMAGE_REVISION", stamp):
                 with self.assertRaises(ValueError):
                     production_delivery()
                 for invalid in ("", "short", "0" * 40):
                     stamp.write_text(invalid)
                     with self.assertRaises(ValueError):
                         production_delivery()
+                    self.assertEqual(receipts.health(), {"status": "pending", "reason": "delivery_unverified"})
                 stamp.write_text(revision)
                 self.assertEqual(production_delivery()["revision"], revision)
-                receipts = DeliveryReceipts(stamp.with_name("receipts.json"))
                 self.assertEqual(receipts.health(), {"status": "pending", "registered": 0, "pending": 0})
-                with patch.dict(os.environ, {"LAUNCHPLANE_SOURCE_GIT_REF": "b" * 40}), self.assertRaises(ValueError):
-                    production_delivery()
-                for invalid in ("", "{", "{}"):
-                    with patch.dict(os.environ, {RUNTIME_IDENTITY_ENV: invalid}), self.assertRaises(ValueError):
-                        production_delivery()
-
-    def test_only_exact_gated_production_identity_selects_source(self) -> None:
-        revision = "a" * 40
-        identity: dict[str, Any] = {
-            "product": "discord-blue",
-            "instance": "prod",
-            "source_git_ref": revision,
-            "deployment_record_id": "deployment",
-            "artifact_id": "artifact",
-        }
-        with patch.dict(
-            "os.environ", {RUNTIME_IDENTITY_ENV: json.dumps(identity), "LAUNCHPLANE_SOURCE_GIT_REF": revision}, clear=True
-        ):
-            self.assertEqual(production_delivery()["revision"], revision)
-        for change in ({"instance": "testing"}, {"product": "other"}, {"source_git_ref": "short"}, {"artifact_id": ""}):
-            with patch.dict(
-                "os.environ",
-                {
-                    RUNTIME_IDENTITY_ENV: json.dumps({**identity, **change}),
-                    "LAUNCHPLANE_SOURCE_GIT_REF": revision,
-                },
-                clear=True,
-            ):
-                with self.assertRaises(ValueError):
-                    production_delivery()
-        with tempfile.TemporaryDirectory() as directory:
-            receipts = DeliveryReceipts(Path(directory) / "receipts.json")
-            for change in ({"instance": "testing"}, {"environment_kind": "preview", "instance": "pr-301"}):
-                with patch.dict(
-                    "os.environ",
-                    {
-                        RUNTIME_IDENTITY_ENV: json.dumps({**identity, **change}),
-                        "LAUNCHPLANE_SOURCE_GIT_REF": revision,
-                    },
-                    clear=True,
-                ):
-                    self.assertEqual(receipts.health()["status"], "not_applicable")
-            with patch.dict("os.environ", {RUNTIME_IDENTITY_ENV: "{"}, clear=True):
-                self.assertEqual(receipts.health()["status"], "pending")
 
 
 class LocalDeliveryTests(unittest.TestCase):

@@ -122,8 +122,8 @@ channel permissions, thread creation and a real DUI reply remain unverified.
 ## Standalone LXC/systemd installation
 
 This is the standalone source-install path supported by `discord-blue.service`.
-The repository's production workflow uses Launchplane/Dokploy containers instead;
-see [production deployment](#launchplanedokploy-production-deployment). Do not run
+The project's own production bot runs in a container instead;
+see [production releases](#production-releases). Do not run
 both services against the same bot token or state directory.
 
 1. Update System Packages:
@@ -264,28 +264,13 @@ credentials trim surrounding whitespace and must be nonempty. The local bridge
 client separately supports `AGENT_SESSION_TOKEN`; supplying the server's value
 does not configure the client.
 
-Any lane setting or `LAUNCHPLANE_RUNTIME_IDENTITY_JSON` enables managed mode.
+Any lane setting enables managed mode.
 All four settings are required in that mode, even with existing local state.
 Missing or invalid settings, a missing Discord token, or a missing bridge token
 refuse startup before interactive setup or a save. Runtime overrides stay in
 memory and are excluded from subsequent TOML saves, preserving local values.
 Without managed inputs, local TOML and interactive setup retain their behavior.
 The local development Compose file does not deliver these inputs.
-
-Before releasing this change, populate the four required settings and any role
-or bridge-channel overrides through Launchplane's supported product-config
-dry-run/apply using each lane's existing values. For production, coordinate the
-reviewed settings and corrected source under the existing [admin release hold](https://github.com/cbusillo/launchplane/blob/main/docs/release-review.md#acceptance-starts-the-release)
-before letting the accepted-release path resume. A settings-only checklist
-change can otherwise release an older reader that ignores the overrides.
-Keep the existing settings and secrets in their current storage. There
-is no fallback to the old `DISCORD_BLUE_RUNTIME_CONFIG` blob; remove that old
-setting only after the gated release is healthy. Preparing or merging source
-does not perform this migration or authorize a deployment.
-
-Use each lane's existing Discord guild and available channels. Changing Discord
-access is a separate decision. Production uses the new settings only through a
-decided, gated release.
 
 The launcher supplies `DISCORD_BLUE_SESSION_KIND=spawned`. Codex's daemon
 ingress persists it as native `threadSource=spawned`; the Codex bridge sends
@@ -317,70 +302,29 @@ messages never enter the session as replies. Long prompts stay in one message
 with a note that the full prompt remains in the terminal. Mentions and link
 previews stay suppressed.
 
-### Managed runtime Compose
+### Managed runtime image
 
-[compose.runtime.yml](compose.runtime.yml) is the deployment entrypoint for an
-isolated managed server. Select that file on the prepared provider target;
-do not combine it with the local development Compose file. Launchplane selects
-`LAUNCHPLANE_IMAGE_REFERENCE` as the verified `repository@sha256:digest` from the
-canonical Build manifest, never a mutable tag or a local build. It also supplies
-`LAUNCHPLANE_SOURCE_GIT_REF` and `LAUNCHPLANE_RUNTIME_IDENTITY_JSON` for that same
-candidate and lane. Source checkout must be pinned to the reviewed completing
-commit, independently of selecting the runtime image.
+[Launchplane](https://github.com/cbusillo/launchplane-next) runs the published
+image by digest with the settings and credentials above and a state volume at
+`/var/lib/discord-blue`. `DISCORD_BLUE_STATE_DIR` confirms that path; any other
+value refuses at the entrypoint. The entrypoint prepares the volume and drops
+privileges before running the server. Runtime credentials stay out of saved TOML.
+The bridge listens on `0.0.0.0:8787`; `/health` answers only after Discord is ready.
 
-The Compose file explicitly passes those identity inputs, the four lane settings
-and credentials described above, the two optional overrides, and
-`DISCORD_BLUE_STATE_DIR`. Required inputs must be nonempty before Compose can create a
-container. Set `DISCORD_BLUE_STATE_DIR` to `/var/lib/discord-blue`, matching the
-image's home and the Compose-scoped named volume; a different state-dir input
-refuses at the image entrypoint. Keep the volume on the testing
-target; no state, credentials or project name come from production. The image's
-existing entrypoint initializes that volume and drops privileges before running
-the server. Runtime credential overrides stay out of saved TOML; the provider's
-managed environment remains sensitive and must not be dumped to logs or evidence.
-The state-dir input is retained for compatibility with Launchplane's existing
-managed-input contract; it confirms the image path rather than relocating state.
-The provider must select a lane-unique Compose project name before creating
-resources. Invalid managed inputs remain unhealthy under the restart policy
-until corrected.
-
-The managed defaults load the agent-session bridge and listen on
-`0.0.0.0:8787`. The service name is `discord-blue`. Only the
-target's default network reaches its HTTP `/health` and authenticated WebSocket
-`/agent-session/connect` listener; this file publishes no host port. Launchplane
-owns the private TLS overlay, certificates, receiver/monitor trust, activation
-and recovery, as described in its
-[private transport contract](https://github.com/cbusillo/launchplane/blob/main/docs/private-testing-transport.md).
-It must qualify the provider's actual converted source, network, volume and
-image bindings before activation. Compose validation is not live TLS, healthy
-Discord login or deployment proof. Missing credentials or invalid runtime settings
-refuse startup; `/health` becomes available only after Discord readiness.
-
-For updates, use Launchplane's reviewed artifact/source selection and gated
-testing deployment, preserving this target's named state. Recover an uncertain
-operation with its original key and supported readback. Roll back through the
-same service path to the previous verified immutable artifact/source; preserve
-the state volume. Listener-only recovery belongs to Launchplane and must preserve
-this baseline. Do not use `down --volumes` on a retained lane.
-
-The opt-in container qualification uses a disposable local image and project,
-fictional credentials, the actual image entrypoint, and a stubbed Discord login:
+The image test uses a disposable local image, fictional credentials, the actual
+entrypoint and a stubbed Discord login:
 
 ```sh
 docker build --tag discord-blue-runtime-fixture .
-DISCORD_BLUE_COMPOSE_TEST_IMAGE="$(docker image inspect --format '{{.Id}}' discord-blue-runtime-fixture)" \
-  uv run python -m unittest tests.test_runtime_compose -v
+DISCORD_BLUE_TEST_IMAGE=discord-blue-runtime-fixture \
+  uv run python -m unittest tests.test_runtime_image -v
 docker image rm discord-blue-runtime-fixture
 ```
 
-It checks input refusal, in-memory delivery, non-root startup and non-persistence
-without contacting Discord, reading a real token or installing a local client.
-Its temporary project/state are removed afterward. Ordinary unit validation skips
-this explicit artifact fixture; Build's image job runs it against the loaded
-image before the required gate can pass. Publishing also pulls and qualifies the
-exact pushed digest before producing the artifact manifest used by Launchplane.
-Registry tags can move before that post-push check finishes; only the digest in
-a successful canonical Build manifest qualifies for deployment.
+It checks input refusal, in-memory delivery, non-root startup, shutdown signals
+and that credentials are not saved. Ordinary test runs skip it. Build runs it
+against the loaded image, and again against the exact pushed digest before
+writing the artifact manifest.
 
 When the agent-session doodad is loaded and `[agent_session].enabled` is `true`, the
 same listener exposes an unauthenticated Launchplane-compatible health endpoint:
@@ -412,15 +356,6 @@ READY or RESUMED event. Quiet
 channels need no messages to stay healthy. The response exposes only cadence,
 ACK age and a bounded reason, never gateway payloads or credentials. This uses
 Discord's [gateway heartbeat protocol](https://github.com/discord/discord-api-docs/blob/main/developers/events/gateway.mdx).
-
-Launchplane may provide deployment identity through
-`LAUNCHPLANE_RUNTIME_IDENTITY_JSON`. When set to a JSON object, Discord Blue
-parses it and includes it as the `runtime_identity` object in the health
-payload. Missing identity is omitted for local development. Malformed or
-non-object identity values are represented as bounded `runtime_identity` error
-objects so the response remains parseable and non-secret. Optional
-`LAUNCHPLANE_SOURCE_GIT_REF` and `LAUNCHPLANE_IMAGE_REFERENCE` values are also
-echoed when present.
 
 ## Clear the bot channel
 
@@ -911,9 +846,9 @@ existing authenticated server connection origin. It does not call Launchplane,
 promote a release, or change server settings.
 
 `GET /agent-session/delivery` with the existing bridge bearer token reports the
-target and each registered Mac's receipt. With no legacy runtime identity,
-delivery uses the exact source commit recorded inside the main Build image.
-Launchplane-next keeps testing credentials separate and exposes the bridge port
+target and each registered Mac's receipt. Delivery
+uses the exact source commit recorded inside the main Build image.
+Launchplane keeps testing credentials separate and exposes the bridge port
 to the Studio only from production. Published preview images carry no delivery
 commit. `/health` separately reports
 `components.local_delivery` as pending or delivered. Server health does not
@@ -941,7 +876,6 @@ existing installer's lock is free. New hooks are selected after the target
 launchers are installed or already verified, so a failed build leaves the old
 hook/channel pair together. A manual delivery or lost acknowledgement may leave
 automation on its older working source until the next actual installation.
-Testing and preview identities report `local_delivery: not_applicable`.
 
 To retire a Mac's receipt, unload only its delivery login item with
 `launchctl bootout gui/$(id -u)/com.shinycomputers.discord-blue-delivery`, then
@@ -1001,20 +935,17 @@ also support a credential-free revision check:
 Retain previous runtimes until no active session uses them. Repeating delivery
 replaces the Codex bridge again; it does not restart active Claude sessions.
 
-## Launchplane/Dokploy production deployment
+## Production releases
 
-Launchplane's gated path and Dokploy are the only production release route. The
-product workflow validates the repo and publishes an immutable GHCR image; it
-does not request production deployment. Testing and release qualification remain
-tracked in [launchplane#2792](https://github.com/cbusillo/launchplane/issues/2792).
+[Launchplane](https://github.com/cbusillo/launchplane-next) is the only
+production release route. This repository validates and publishes an immutable
+GHCR image; it never requests a deployment.
 
-A push to `main`, including a PR merge, runs the canonical
+A push to `main`, including a PR merge, runs the
 [Build workflow](.github/workflows/build.yml). It validates, builds and publishes
 the image, then uploads `artifact-manifest-<run_attempt>` binding the source
-commit to the immutable registry digest. Launchplane reads that successful push
-run under its [artifact provenance contract](https://github.com/cbusillo/launchplane/blob/main/docs/artifact-provenance.md).
-On a push to `main`, the `publish-production` job also names the pushed digest
-in its `Production image sha256:…` step so Launchplane can verify the run
+commit to the registry digest. The `publish-production` job also names the pushed
+digest in its `Production image sha256:…` step so Launchplane can verify the run
 anonymously.
 For a same-repository pull request to `main` by a person or the project’s
 Shiny Code App, Build publishes the tested merge under `pr-<number>`. The manifest names the head as
@@ -1022,20 +953,9 @@ Shiny Code App, Build publishes the tested merge under `pr-<number>`. The manife
 This leaves the main tags and build cache alone. Forks, other bots,
 other base branches and train pushes only validate and build.
 Manual Build runs on `main` publish, but are not release provenance.
-
-Main pushes feed Launchplane's testing reconciliation only; they do not request
-production deployment. The [publication reader](.github/workflows/main.yml)
-retains its bounded read of the successful canonical Build and current-attempt
-manifest for the exact commit, without calling Launchplane.
-When retrying a main Build, use **Re-run all jobs** so the latest run attempt
-uploads its own manifest. Re-running only failed jobs can leave the latest
-attempt without the manifest required by Launchplane. Rebuilding republishes
-the SHA tag; release qualification must use the latest attempt's digest.
-The read-only publication wait uses a GitHub-hosted runner so it cannot occupy
-the self-hosted runners needed by Build. The required `ci-gate` proves validation
-and image build; it does not prove a production release.
-Consult the [overall direction](https://github.com/cbusillo/direction/blob/HEAD/DIRECTION.md)
-for release authority before production work.
+When retrying a main Build, use **Re-run all jobs** so the latest attempt uploads
+its own manifest. The required `ci-gate` proves validation and image build; it
+does not prove a production release.
 
 Process replacement uses the existing shared HOME volume. A kernel file lock
 is held from before configuration loads until process exit. A successor waits
@@ -1053,8 +973,7 @@ invalidating its Discord session. Startup sends no Connected or Loaded-command
 notice.
 
 Each startup reads and deletes the checkpoint before using it; deletion
-failure prevents replay. Checkpoints older than one minute are ignored. No
-Launchplane predecessor-identity contract is needed. Rolling back to a release
+failure prevents replay. Checkpoints older than one minute are ignored. Rolling back to a release
 without replay skips catch-up for that transition.
 
 Every Gateway connection, including reconnects, retries and this resume, dials
@@ -1091,17 +1010,11 @@ discarded; Discord asks again as the person types.
 
 Container startup executes Python directly after dropping privileges, so the
 stop signal reaches the bot. The repository's Compose and systemd definitions
-allow two minutes for shutdown. A Dokploy application target needs its effective
-stop grace qualified through its existing gated setup path as well; the product
-Compose setting does not configure that application target. Deployment and
-rollback qualification must prove that native work settles, state flushes and
-the continuation is saved before the provider ends the process.
+allow two minutes for shutdown.
 
 The first installation over an older image has no usable checkpoint. An unclean
 kill, missing shared state, session expiry or provider stop timeout can also
-prevent catch-up. Use the existing gated release and rollback paths. The first
-normal release after replay was enabled supplies the single-owner, catch-up and
-no-red-flip proof on [launchplane#5352](https://github.com/cbusillo/launchplane/issues/5352).
+prevent catch-up.
 
 - CI proves the Docker image builds for every PR and push with read-only permissions.
 - Only the publishing job has GHCR package-write permission.
@@ -1119,8 +1032,7 @@ no-red-flip proof on [launchplane#5352](https://github.com/cbusillo/launchplane/
   five minutes to reconnect; a confirmed session end still archives immediately.
   Missing or corrupt state falls back to Discord discovery. See the
   [restart behavior](docs/agent-session-protocol.md#disconnect-cleanup-and-recovery) for recovery limits.
-- Dokploy pulls a versioned image and replaces the container.
-- Launchplane owns the deploy record, Dokploy mutation, and rollback decision.
+- Launchplane owns the release, the running container and the rollback.
 - This repo keeps source, image build inputs, tests, and smoke-check guidance.
 
 GitHub Actions runs on repo-scoped self-hosted runners; the `runs-on` labels in

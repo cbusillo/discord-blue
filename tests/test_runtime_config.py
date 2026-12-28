@@ -108,12 +108,6 @@ class RuntimeConfigTests(unittest.TestCase):
         stored = tomllib.loads(self.config_path.read_text())["agent_session"]
         self.assertEqual({key: stored[key] for key in local["agent_session"]}, local["agent_session"])
 
-    def test_managed_identity_requires_settings_even_with_complete_local_config(self) -> None:
-        self.config_path.write_text('[discord]\ntoken="local-bot"\nguild_id=123\nbot_channel_id=456\n')
-        os.environ["LAUNCHPLANE_RUNTIME_IDENTITY_JSON"] = '{"product":"fixture"}'
-        with self.assertRaises(ValueError):
-            Config()
-
     def test_runtime_credentials_match_client_whitespace_normalization(self) -> None:
         os.environ.update(self.runtime | {"DISCORD_TOKEN": " synthetic-bot \n", "AGENT_SESSION_TOKEN": "\n synthetic-bridge \n"})
         config = Config()

@@ -18,7 +18,7 @@ def runtime_overrides() -> dict[str, dict[str, Any]]:
         "DISCORD_BLUE_AUTO_JOIN_USER_IDS",
     )
     optional = ("DISCORD_BLUE_OPERATOR_ROLE_NAME", "DISCORD_BLUE_AGENT_CHANNEL_ID")
-    if "LAUNCHPLANE_RUNTIME_IDENTITY_JSON" not in os.environ and not any(key in os.environ for key in (*settings, *optional)):
+    if not any(key in os.environ for key in (*settings, *optional)):
         return {}
     for key in settings:
         if not os.environ.get(key, "").strip():

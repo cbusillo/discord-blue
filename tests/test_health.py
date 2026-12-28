@@ -12,7 +12,6 @@ from aiohttp.test_utils import make_mocked_request
 from discord.gateway import DiscordWebSocket, KeepAliveHandler
 
 from discord_blue.doodads.agent_session.bridge import AgentSessionBridge
-from discord_blue.health import RUNTIME_IDENTITY_ENV
 from discord_blue.health import health_payload
 from discord_blue.health import DiscordGatewayHealth
 from discord_blue.plugs.discord_plug import BlueBot
@@ -20,71 +19,13 @@ from tests.fakes_agent_session import FakeBot
 
 
 class HealthPayloadTests(unittest.TestCase):
-    def test_payload_includes_parsed_runtime_identity(self) -> None:
-        runtime_identity = {
-            "schema_version": 1,
-            "product": "discord-blue",
-            "context": "stable",
-            "instance": "discord-blue-1",
-            "source_git_ref": "abc123",
-        }
+    def test_payload_reports_enabled_agent_sessions(self) -> None:
+        payload = health_payload(discord_status="ok", agent_session_enabled=True, active_agent_sessions=2)
 
-        with patch.dict(
-            "os.environ",
-            {
-                RUNTIME_IDENTITY_ENV: json.dumps(runtime_identity),
-                "LAUNCHPLANE_SOURCE_GIT_REF": "abc123",
-                "LAUNCHPLANE_IMAGE_REFERENCE": "ghcr.io/example/discord-blue:abc123",
-            },
-            clear=True,
-        ):
-            payload = health_payload(discord_status="ok", agent_session_enabled=True, active_agent_sessions=2)
-
-        self.assertEqual(payload["schema_version"], 1)
         self.assertEqual(payload["service"], "discord-blue")
         self.assertEqual(payload["status"], "ok")
-        self.assertEqual(payload["runtime_identity"], runtime_identity)
-        self.assertEqual(payload["source_git_ref"], "abc123")
-        self.assertEqual(payload["image_reference"], "ghcr.io/example/discord-blue:abc123")
         self.assertEqual(payload["components"]["discord"], {"status": "ok"})
-        self.assertEqual(
-            payload["components"]["agent_session"],
-            {"status": "ok", "enabled": True, "active_sessions": 2},
-        )
-
-    def test_payload_omits_runtime_identity_when_env_is_missing(self) -> None:
-        with patch.dict("os.environ", {}, clear=True):
-            payload = health_payload(discord_status="ok")
-
-        self.assertNotIn("runtime_identity", payload)
-        self.assertEqual(payload["status"], "ok")
-
-    def test_malformed_runtime_identity_stays_parseable(self) -> None:
-        with patch.dict("os.environ", {RUNTIME_IDENTITY_ENV: "{"}, clear=True):
-            payload = health_payload(discord_status="ok")
-
-        self.assertEqual(
-            payload["runtime_identity"],
-            {
-                "schema_version": 1,
-                "status": "invalid",
-                "error": "malformed_json",
-                "detail": "Expecting property name enclosed in double quotes",
-            },
-        )
-
-    def test_non_object_runtime_identity_stays_parseable(self) -> None:
-        with patch.dict("os.environ", {RUNTIME_IDENTITY_ENV: '"not-an-object"'}, clear=True):
-            payload = health_payload(discord_status="ok")
-
-        self.assertEqual(
-            payload["runtime_identity"],
-            {
-                "schema_version": 1,
-                "status": "invalid",
-                "error": "expected_json_object",
-            },
-        )
+        self.assertEqual(payload["components"]["agent_session"], {"status": "ok", "enabled": True, "active_sessions": 2})
 
 
 class HealthEndpointTests(unittest.IsolatedAsyncioTestCase):
@@ -132,41 +73,37 @@ class HealthEndpointTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(body["status"], "unhealthy")
         self.assertEqual(body["components"]["discord"]["status"], "unhealthy")
 
-    async def test_gateway_health_failures_and_recovery_keep_runtime_identity(self) -> None:
+    async def test_gateway_health_failures_and_recovery(self) -> None:
         config = SimpleNamespace(agent_session=SimpleNamespace(enabled=False))
         bot = FakeBot(cast(Any, config))
         bridge = AgentSessionBridge(cast(BlueBot, cast(object, bot)))
-        identity = {"product": "discord-blue", "source_git_ref": "health-test"}
-        with patch.dict("os.environ", {RUNTIME_IDENTITY_ENV: json.dumps(identity)}, clear=True):
-            with patch("discord_blue.health.time.monotonic", return_value=100):
-                bot.gateway_health = DiscordGatewayHealth()
-                for ready, closed in ((False, False), (True, False), (True, True)):
-                    bot.ready, bot.closed = ready, closed
-                    self.assertEqual((await bridge.handle_health(make_mocked_request("GET", "/health"))).status, 503)
-                bot.ready, bot.closed = True, False
-                bot.gateway_health.receive('{"op":10,"d":{"heartbeat_interval":20000}}')
-                bot.gateway_health.receive('{"op":11}')
-                bot.gateway_health.receive('{"op":0,"t":"READY"}')
-            with patch("discord_blue.health.time.monotonic", return_value=139):
-                response = await bridge.handle_health(make_mocked_request("GET", "/health"))
-                self.assertEqual(response.status, 200)  # Quiet channel: ACKs suffice.
-                assert isinstance(response.body, bytes)
-                body = json.loads(response.body)
-                self.assertEqual(body["runtime_identity"], identity)
-            with patch("discord_blue.health.time.monotonic", return_value=141):
-                response = await bridge.handle_health(make_mocked_request("GET", "/health"))
-                self.assertEqual(response.status, 503)
-                assert isinstance(response.body, bytes)
-                body = json.loads(response.body)
-                self.assertEqual(body["status"], "unhealthy")
-                self.assertEqual(body["components"]["discord"]["gateway"]["reason"], "stale")
-                # Business events cannot hide missing protocol acknowledgements.
-                bot.gateway_health.receive('{"op":0,"t":"MESSAGE_CREATE","d":{"content":"private"}}')
+        with patch("discord_blue.health.time.monotonic", return_value=100):
+            bot.gateway_health = DiscordGatewayHealth()
+            for ready, closed in ((False, False), (True, False), (True, True)):
+                bot.ready, bot.closed = ready, closed
                 self.assertEqual((await bridge.handle_health(make_mocked_request("GET", "/health"))).status, 503)
-                bot.gateway_health.receive('{"op":11}')
-                self.assertEqual((await bridge.handle_health(make_mocked_request("GET", "/health"))).status, 200)
-                bot.closed = True
-                self.assertEqual((await bridge.handle_health(make_mocked_request("GET", "/health"))).status, 503)
+            bot.ready, bot.closed = True, False
+            bot.gateway_health.receive('{"op":10,"d":{"heartbeat_interval":20000}}')
+            bot.gateway_health.receive('{"op":11}')
+            bot.gateway_health.receive('{"op":0,"t":"READY"}')
+        with patch("discord_blue.health.time.monotonic", return_value=139):
+            response = await bridge.handle_health(make_mocked_request("GET", "/health"))
+            self.assertEqual(response.status, 200)  # Quiet channel: ACKs suffice.
+        with patch("discord_blue.health.time.monotonic", return_value=141):
+            response = await bridge.handle_health(make_mocked_request("GET", "/health"))
+            self.assertEqual(response.status, 503)
+            raw_body = response.body
+            assert isinstance(raw_body, bytes)
+            body = json.loads(raw_body)
+            self.assertEqual(body["status"], "unhealthy")
+            self.assertEqual(body["components"]["discord"]["gateway"]["reason"], "stale")
+            # Business events cannot hide missing protocol acknowledgements.
+            bot.gateway_health.receive('{"op":0,"t":"MESSAGE_CREATE","d":{"content":"private"}}')
+            self.assertEqual((await bridge.handle_health(make_mocked_request("GET", "/health"))).status, 503)
+            bot.gateway_health.receive('{"op":11}')
+            self.assertEqual((await bridge.handle_health(make_mocked_request("GET", "/health"))).status, 200)
+            bot.closed = True
+            self.assertEqual((await bridge.handle_health(make_mocked_request("GET", "/health"))).status, 503)
 
     async def test_real_gateway_dispatch_tracks_ack_and_invalidates_reconnect_proof(self) -> None:
         bot = BlueBot(cast(Any, SimpleNamespace()))
