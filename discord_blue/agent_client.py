@@ -3,8 +3,10 @@
 A client owns one session identity (``session_id`` plus a per-process
 ``session_epoch``), queues events in a bounded outbox, and keeps one WebSocket to
 the agent-session server: hello and hello_ack, heartbeats, controls, and
-reconnects with the same identity. Subclasses supply the hello fields and
-execute controls; ``Rejected`` carries a reason that is safe to show in Discord.
+reconnects with the same identity. A server that offers event receipts confirms
+what it stored; until then an event stays queued and is sent again. Subclasses
+supply the hello fields and execute controls; ``Rejected`` carries a reason that
+is safe to show in Discord.
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ from discord_blue.release_delivery import save_json
 Json = dict[str, Any]
 logger = logging.getLogger(__name__)
 
+EVENT_RECEIPTS = "event_receipts"
 PROMPT_EVENTS = {"approval_request", "request_user_input"}
 STATUS_EVENTS = {"status_changed", "turn_complete", "error"}
 OUTBOX_LIMIT = 256
@@ -80,7 +83,11 @@ class AgentSessionClient:
         self.config = config
         self.session_id = session_id
         self.epoch = uuid.uuid4().hex
+        # Events not yet sent or, with event receipts, not yet confirmed, in the order of their event_seq.
         self.outbox: deque[Json] = deque()
+        self.last_seq = 0
+        # What event_seq counts within: it outlives an epoch, so a line sent again after /clear is still the same line.
+        self.stream = uuid.uuid4().hex
         self.wakeup = asyncio.Event()
         self.stopped = asyncio.Event()
         self.websocket: aiohttp.ClientWebSocketResponse | None = None
@@ -110,8 +117,17 @@ class AgentSessionClient:
         if len(self.outbox) >= OUTBOX_LIMIT:
             logger.warning("Dropping the oldest queued event for session %s", self.session_id)
             self.outbox.popleft()
-        self.outbox.append(event)
+        self.outbox.append(self.numbered(event))
         self.wakeup.set()
+
+    def numbered(self, event: Json) -> Json:
+        self.last_seq += 1
+        return {**event, "event_seq": self.last_seq}
+
+    def mark_delivered(self, event_seq: int) -> None:
+        """Forget every queued event up to this number."""
+        while self.outbox and self.outbox[0]["event_seq"] <= event_seq:
+            self.outbox.popleft()
 
     def hello(self, *, first: bool) -> Json:
         raise NotImplementedError
@@ -266,9 +282,8 @@ class AgentSessionClient:
                     self.config.server_url, headers=headers, heartbeat=self.config.heartbeat_seconds, max_msg_size=1024 * 1024
                 ) as websocket:
                     self.websocket = websocket
-                    await self.send(
-                        websocket, {**self.hello(first=first), "client_features": ["hello_pending", "question_receipts"]}
-                    )
+                    offered = ["hello_pending", "question_receipts", EVENT_RECEIPTS]
+                    await self.send(websocket, {**self.hello(first=first), "client_features": offered, "event_stream": self.stream})
                     while True:
                         # A pending reply renews the inactivity deadline, rather than restarting the connection.
                         # A silent or older server still times out normally; queued events wait until hello_ack.
@@ -290,8 +305,9 @@ class AgentSessionClient:
                     self.on_server_features()
                     first = False
                     # Prompts retire on disconnect and on every status event, so replay queued history
-                    # first and then each still-pending prompt once.
-                    self.outbox = deque([*(e for e in self.outbox if e["type"] not in PROMPT_EVENTS), *self.prompts.values()])
+                    # first and then each still-pending prompt once, as a new event: the server is to show it again.
+                    queued = (event for event in self.outbox if event["type"] not in PROMPT_EVENTS)
+                    self.outbox = deque([*queued, *map(self.numbered, self.prompts.values())])
                     self.wakeup.set()
                     await self.serve(websocket)
             except aiohttp.WSServerHandshakeError as exc:
@@ -308,16 +324,23 @@ class AgentSessionClient:
                 pass
 
     async def serve(self, websocket: aiohttp.ClientWebSocketResponse) -> None:
+        receipts = EVENT_RECEIPTS in (self.server_features or ())
+        sent = 0  # The last number sent on this connection.
+
         async def deliver() -> None:
+            nonlocal sent
             while True:
                 await self.wakeup.wait()
                 self.wakeup.clear()
-                # An event leaves the queue only once sent; a closed socket or a failed send keeps it for the next connection.
-                while self.outbox and not websocket.closed:
-                    event = self.outbox[0]
-                    await self.send(websocket, event)
-                    if self.outbox and self.outbox[0] is event:
-                        self.outbox.popleft()
+                # An event leaves the queue only once confirmed, or once sent to a server without receipts; a closed
+                # socket or a failed send keeps it for the next connection.
+                while not websocket.closed and (event := next((e for e in self.outbox if e["event_seq"] > sent), None)):
+                    sent = event["event_seq"]
+                    if receipts:
+                        await self.send(websocket, event)
+                    else:
+                        await self.send(websocket, {key: value for key, value in event.items() if key != "event_seq"})
+                        self.mark_delivered(sent)
 
         async def heartbeat() -> None:
             while True:
@@ -337,7 +360,11 @@ class AgentSessionClient:
                     continue
                 if not isinstance(message, dict):
                     continue
-                if message.get("type") == "command" and message.get("kind") == "reply":
+                if message.get("type") == "event_ack":
+                    confirmed = message.get("event_seq")
+                    if receipts and self.is_current(message) and type(confirmed) is int and confirmed <= sent:
+                        self.mark_delivered(confirmed)
+                elif message.get("type") == "command" and message.get("kind") == "reply":
                     self.replies.put_nowait(message)
                 elif (response := await self.handle_control(message)) is not None:
                     await self.send(websocket, response)
