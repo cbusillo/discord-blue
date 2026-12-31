@@ -583,7 +583,7 @@ class ClaudeSession(AgentSessionClient):
             return
         fields, typed, arrived = pending
         titles = await self.retitle(fields, prompt=typed)
-        self.pending_input = None  # Only now: a dialog cancelled during that read leaves the line for the next hook.
+        self.pending_input = None  # Only now: a dialog that ends during that read leaves the line for the next hook.
         if fields["prompt_id"] not in titles.scheduled_prompt_ids:
             # Only what the record names a person for may be shown, or count, as theirs.
             typed_by = titles.typed_by(fields["prompt_id"], fields.get("prompt", ""), arrived)

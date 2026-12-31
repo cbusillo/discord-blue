@@ -244,14 +244,14 @@ class ClaudeChannelHookTests(unittest.IsolatedAsyncioTestCase):
         discord = FakeDiscordBlue()
 
         async def connect(request: web.Request) -> web.StreamResponse:
-            answer = answers[0] if answers else None
-            if isinstance(answer, str):
+            refusal = answers[0] if answers else None
+            if isinstance(refusal, str):
                 socket = web.WebSocketResponse()
                 await socket.prepare(request)
                 await socket.receive()
-                await socket.close(code=1013, message=answer.encode())
+                await socket.close(code=1013, message=refusal.encode())
                 return socket
-            return web.Response(status=answer) if answer else await discord.connect(request)
+            return web.Response(status=refusal) if refusal else await discord.connect(request)
 
         async def notify(_method: str, _params: Json) -> None:
             """Nothing is sent to this session."""

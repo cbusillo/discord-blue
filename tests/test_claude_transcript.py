@@ -39,11 +39,11 @@ class TranscriptTitlesTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await titles.read(str(path))).ai, "Newer title")
 
     async def test_only_the_record_says_who_wrote_a_prompt(self) -> None:
-        def row(prompt_id: str, origin: object) -> str:
-            return json.dumps({"type": "user", "promptId": prompt_id, "origin": origin}) + "\n"
+        def row(number: str, origin: object) -> str:
+            return json.dumps({"type": "user", "promptId": number, "origin": origin}) + "\n"
 
-        def queued(prompt: str, kind: str, at: str = "2026-12-31T23:10:28.238Z") -> str:
-            attached = {"type": "queued_command", "prompt": prompt, "origin": {"kind": kind}, "timestamp": at}
+        def queued(words: str, kind: str, at: str = "2026-12-31T23:10:28.238Z") -> str:
+            attached = {"type": "queued_command", "prompt": words, "origin": {"kind": kind}, "timestamp": at}
             return json.dumps({"type": "attachment", "attachment": attached}) + "\n"
 
         with tempfile.TemporaryDirectory() as directory:
