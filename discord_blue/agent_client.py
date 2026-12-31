@@ -283,6 +283,7 @@ class AgentSessionClient:
         headers = {"Authorization": f"Bearer {self.config.token}"}
         first = True
         while not self.stopped.is_set():
+            epoch = self.epoch
             try:
                 async with http.ws_connect(
                     self.config.server_url, headers=headers, heartbeat=self.config.heartbeat_seconds, max_msg_size=1024 * 1024
@@ -316,7 +317,6 @@ class AgentSessionClient:
                     queued = (event for event in self.outbox if event["type"] not in PROMPT_EVENTS)
                     self.outbox = deque([*queued, *map(self.numbered, self.prompts.values())])
                     self.wakeup.set()
-                    epoch = self.epoch
                     await self.serve(websocket)
                     if self.epoch == epoch:  # Otherwise the client closed it itself, to go on in a new epoch.
                         self.problem = "the connection was lost."
@@ -326,7 +326,8 @@ class AgentSessionClient:
                 self.problem = "the server doesn't accept its key." if is_the_key else f"the server answers with HTTP {exc.status}."
             except HelloRefused as exc:
                 logger.warning("Discord Blue closed session %s before acknowledging it (%s)", self.session_id, exc)
-                self.problem = exc.reason or "the server refused this session."
+                if self.epoch == epoch:
+                    self.problem = exc.reason or "the server refused this session."
             except (aiohttp.ClientError, TimeoutError, OSError, ValueError, TypeError) as exc:
                 logger.warning("Discord Blue connection for session %s ended: %s", self.session_id, type(exc).__name__)
                 self.problem = "the server doesn't answer."
