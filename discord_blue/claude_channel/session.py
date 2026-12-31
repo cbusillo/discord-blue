@@ -37,7 +37,6 @@ from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
-import aiohttp
 
 from discord_blue.doodads.agent_session.protocol import (
     LAUNCH_BRIEF_ORIGIN,
@@ -247,7 +246,7 @@ class ClaudeSession(AgentSessionClient):
         self.anchor = brief_anchor(identity.launch_prompt) if identity.spawned else None
         self.pending_input: tuple[dict[str, str], str] | None = None
         self.prompt_watch: asyncio.Task[None] | None = None
-        self.ending: tuple[Json, asyncio.Event] | None = None
+        self.ending: tuple[int, asyncio.Event] | None = None
         self.conversation_id: str | None = identity.session_id
         self.controls = CAPABILITIES if identity.channel else DIALOG_CAPABILITIES
         # Open terminal dialogs by prompt key; the ones Discord can answer are also in self.prompts.
@@ -562,9 +561,9 @@ class ClaudeSession(AgentSessionClient):
         if fields["prompt_id"] not in titles.scheduled_prompt_ids:
             self.publish("user_message", message=clip(typed))
 
-    async def send(self, websocket: aiohttp.ClientWebSocketResponse, message: Json) -> None:
-        await super().send(websocket, message)
-        if self.ending is not None and message is self.ending[0]:
+    def mark_delivered(self, event_seq: int) -> None:
+        super().mark_delivered(event_seq)
+        if self.ending is not None and event_seq >= self.ending[0]:
             self.ending[1].set()
 
     async def stop(self) -> None:
@@ -580,13 +579,12 @@ class ClaudeSession(AgentSessionClient):
                     await self.flush_pending_input()
                 await self.settle_turns()
                 if self.websocket is not None and not self.websocket.closed and not self.stopped.is_set():
-                    terminal = self.event("session_end")
-                    sent = asyncio.Event()
-                    self.ending = (terminal, sent)
-                    self.enqueue(terminal)
-                    await sent.wait()
+                    self.enqueue(self.event("session_end"))
+                    delivered = asyncio.Event()
+                    self.ending = (self.last_seq, delivered)
+                    await delivered.wait()
         except TimeoutError:
-            logger.warning("Claude session ended before queued input and closure finished sending")
+            logger.warning("Claude session ended before queued input and closure were delivered")
         finally:
             await self.stop()
 
@@ -595,6 +593,7 @@ class ClaudeSession(AgentSessionClient):
         self.epoch = uuid.uuid4().hex
         self.commands.clear()
         self.prompts.clear()
+        self.last_status = None
         self.conversation_id, self.label = conversation, SessionLabel()
         if self.websocket is not None:
             # Reconnect so Discord Blue binds the thread to the new epoch; nothing more goes out on this socket.

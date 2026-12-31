@@ -529,6 +529,44 @@ then each named Claude account until one stops it, and answers
 no account knows the session, it was started in a terminal and the message says
 to end it there. Codex threads are ended with the `end_session` command instead.
 
+## Event receipts
+
+A client that lists `event_receipts` in `client_features` also sends
+`event_stream` in `hello`: an ID it makes once when it starts and keeps across
+reconnects and epochs. When the server lists `event_receipts` in `hello_ack`,
+every event the client queues carries `event_seq`, counting up from 1 within that
+stream. `hello`, heartbeats and command answers sent directly have none. Unless
+both sides list the feature, nothing here applies. Discord Blue's own server does
+not offer it.
+
+```json
+{"type": "event_ack", "session_id": "...", "session_epoch": "...", "event_seq": 41}
+```
+
+**What the client does.** It sends without waiting, and keeps each event until it
+is confirmed. After a reconnect it sends the unconfirmed ones again, in order and
+with their numbers. A prompt still waiting for an answer is a new event with a new
+number, so the server shows it again. After `/clear` or `/resume` a repeated event
+carries the new epoch and its old number. The client ignores a confirmation above
+the last number it sent on the current connection.
+
+**What the server does.** It handles events in the order they arrive, and stores
+each one together with its number, as the last one for that session ID and stream.
+It confirms only after that. `event_ack` means that everything received up to that
+number is stored, so a server may confirm several at once, but always confirms the
+last one, and `session_end` before it closes. A number it already has is ignored
+and confirmed again. An event it has no use for is confirmed too. Numbers can be
+missing, also at the start; the server never waits for one. The confirmation
+carries the identity of the connection it is sent on.
+
+**What can still be lost or doubled.** The queue is in memory and holds 256
+events; beyond that the oldest is dropped, and what is unconfirmed when the client
+exits is lost. On exit the Claude client waits up to two seconds for its numbered
+`session_end` to be confirmed. The Codex client sends `session_end` directly,
+without a number and without waiting. If a server stops offering receipts between
+two connections, unconfirmed events are sent once more without numbers, so one can
+show twice.
+
 ## External CM conversation capability
 
 The authenticated `/agent-session/conversation` WebSocket shares the existing
