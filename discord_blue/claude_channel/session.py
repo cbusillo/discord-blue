@@ -254,6 +254,8 @@ class ClaudeSession(AgentSessionClient):
         self.prompt_watch: asyncio.Task[None] | None = None
         self.ending: tuple[int, asyncio.Event] | None = None
         self.conversation_id: str | None = identity.session_id
+        self.told_problem: str | None = None
+        self.hooks_in_hand: set[asyncio.Task[None]] = set()
         self.controls = CAPABILITIES if identity.channel else DIALOG_CAPABILITIES
         # Open terminal dialogs by prompt key; the ones Discord can answer are also in self.prompts.
         self.dialogs: dict[str, Dialog] = {}
@@ -289,10 +291,25 @@ class ClaudeSession(AgentSessionClient):
         fields = {key: value for key, value in arguments.items() if isinstance(value, str) and not value.startswith("${")}
         if fields.get("event") == "PermissionRequest":
             return await self.on_dialog(fields)
+        # Claude Code stops waiting at the hook's time limit, but what happened still belongs in the chat.
+        handling = asyncio.create_task(self.take_hook(fields), name=f"claude-hook-{self.session_id}")
+        self.hooks_in_hand.add(handling)
+        handling.add_done_callback(self.hooks_in_hand.discard)
+        await asyncio.shield(handling)
+        # Hook output text becomes context for the model, so return none but the line that is only for the person.
+        return self.connection_notice() if fields.get("event") == "UserPromptSubmit" else ""
+
+    async def take_hook(self, fields: dict[str, str]) -> None:
         async with self.hook_lock:
             await self.on_hook(fields)
-        # Hook output text becomes context for the model, so always return none.
-        return ""
+
+    def connection_notice(self) -> str:
+        """Say once when the chat stops being connected, and once when it is back; Claude Code itself says neither."""
+        if self.problem == self.told_problem:
+            return ""
+        self.told_problem = self.problem
+        lost = f"The chat isn't connected: {self.problem} What you type waits here and is sent once it's connected."
+        return json.dumps({"systemMessage": lost if self.problem else "The chat is connected again."})
 
     async def on_dialog(self, fields: dict[str, str]) -> str:
         """Wait while a terminal dialog is open; return Discord's decision, or nothing to leave it to the terminal."""
@@ -553,7 +570,7 @@ class ClaudeSession(AgentSessionClient):
                 if self.pending_input is not pending:
                     return
                 titles = await self.transcript.read(fields.get("transcript_path", ""))
-                if fields["prompt_id"] in titles.recorded_prompt_ids:
+                if titles.has(fields["prompt_id"], fields.get("prompt", "")):
                     await self.flush_pending_input()
                     return
             await asyncio.sleep(PROMPT_RECORD_POLL_SECONDS)
@@ -565,7 +582,9 @@ class ClaudeSession(AgentSessionClient):
         fields, typed = pending
         titles = await self.retitle(fields, prompt=typed)
         if fields["prompt_id"] not in titles.scheduled_prompt_ids:
-            self.publish("user_message", message=clip(typed))
+            # Only what the record names a person for may be shown, or count, as theirs.
+            typed_by = titles.typed_by(fields["prompt_id"], fields.get("prompt", ""))
+            self.publish("user_message", message=clip(typed), **({"typed_by": typed_by} if typed_by else {}))
 
     def mark_delivered(self, event_seq: int) -> None:
         super().mark_delivered(event_seq)
@@ -581,6 +600,7 @@ class ClaudeSession(AgentSessionClient):
     async def end(self) -> None:
         try:
             async with asyncio.timeout(SESSION_END_TIMEOUT_SECONDS):
+                await asyncio.gather(*self.hooks_in_hand)
                 async with self.hook_lock:
                     await self.flush_pending_input()
                 await self.settle_turns()

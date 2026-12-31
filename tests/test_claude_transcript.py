@@ -37,6 +37,38 @@ class TranscriptTitlesTests(unittest.IsolatedAsyncioTestCase):
                 lines.write(record("ai-title", aiTitle="Newer title"))
             self.assertEqual((await titles.read(str(path))).ai, "Newer title")
 
+    async def test_only_the_record_says_who_wrote_a_prompt(self) -> None:
+        def row(prompt_id: str, origin: object) -> str:
+            return json.dumps({"type": "user", "promptId": prompt_id, "origin": origin}) + "\n"
+
+        def queued(prompt: str, kind: str) -> str:
+            attached = {"type": "queued_command", "prompt": prompt, "origin": {"kind": kind}}
+            return json.dumps({"type": "attachment", "attachment": attached}) + "\n"
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "session.jsonl"
+            path.write_text(
+                row("typed", {"kind": "human"})
+                + row("notice", {"kind": "task-notification"})
+                + row("scheduled", None)
+                + queued("Typed in mid-turn", "human")
+                + queued("Sent by another session", "peer")
+                + queued("Said by both", "human")
+                + queued("Said by both", "peer")
+            )
+            titles = await TranscriptTitles().read(str(path))
+        for prompt_id, prompt, expected in (
+            ("typed", "yes", "human"),
+            ("notice", "yes", "unknown"),
+            ("scheduled", "Typed in mid-turn", "unknown"),
+            ("no record", "Typed in mid-turn", "human"),
+            ("no record", "Sent by another session", "unknown"),
+            ("no record", "Said by both", "unknown"),
+            ("no record", "yes", None),
+        ):
+            with self.subTest(prompt_id=prompt_id, prompt=prompt):
+                self.assertEqual(titles.typed_by(prompt_id, prompt), expected)
+
     async def test_missing_foreign_and_non_regular_paths_give_no_titles(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             fifo = Path(directory) / "session.jsonl"

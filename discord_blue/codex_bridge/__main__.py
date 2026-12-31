@@ -68,6 +68,9 @@ async def run_bridges(
     launcher: LiveBridges | None = None,
     supervisor_config: Path | None = None,
 ) -> None:
+    if not config.mirror:
+        # Client updates check that this job runs, so it stays and shows nothing.
+        await asyncio.Event().wait()
     # A connection failure is retried by its own bridge, without detaching other homes.
     sockets = [socket_for_home(home.expanduser().resolve()) for home in homes]
     if not sockets or include_configured_socket:

@@ -10,7 +10,10 @@ from typing import Any
 from unittest.mock import patch
 
 import aiohttp
+from aiohttp import web
+from aiohttp.test_utils import TestServer
 
+from discord_blue.agent_client import bridge_http_session
 from discord_blue.claude_channel.launch import loaded_as_channel, launch_prompt, matches_launch_prompt
 from discord_blue.claude_channel.session import (
     ANSWERED_IN_TERMINAL,
@@ -22,9 +25,10 @@ from discord_blue.claude_channel.session import (
     ClaudeSession,
     waiting_message,
 )
+from discord_blue.codex_bridge.config import BridgeConfig
 from discord_blue.doodads.agent_session.interactions import SessionInteractions
 from discord_blue.doodads.agent_session.protocol import LAUNCH_BRIEF_ORIGIN, SERVER_FEATURES, RemoteApprovalRequest, SessionHello
-from tests.fakes_discord_blue import FakeDiscordBlue
+from tests.fakes_discord_blue import TOKEN, FakeDiscordBlue
 from tests.test_thread_titles import HARNESS_PROMPTS
 from tests.test_claude_channel import IDENTITY, FakeClaudeCode, command, decision, running_channel
 
@@ -187,6 +191,99 @@ class ClaudeChannelHookTests(unittest.IsolatedAsyncioTestCase):
                 )
                 typed = await asyncio.wait_for(discord.next("user_message"), timeout=2)
         self.assertEqual(typed["message"], prompt)
+
+    async def test_a_prompt_says_who_wrote_it_only_when_that_is_recorded(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            transcript = Path(directory) / "session.jsonl"
+            transcript.write_text("")
+            async with running_channel() as (claude, discord):
+                await claude.initialize()
+                await discord.next("hello")
+                for prompt_id, origin, expected in (
+                    ("typed-1", {"kind": "human"}, "human"),
+                    ("other-1", {"kind": "peer"}, "unknown"),
+                    ("late-1", None, None),
+                ):
+                    prompt = f"Prompt {prompt_id}"
+                    if origin is not None:
+                        append(transcript, record(type="user", promptId=prompt_id, origin=origin))
+                    await hook(claude, "UserPromptSubmit", prompt=prompt, prompt_id=prompt_id, transcript_path=str(transcript))
+                    await hook(claude, "Stop", last_assistant_message="Done")
+                    sent = await discord.next("user_message")
+                    self.assertEqual((sent["message"], sent.get("typed_by")), (prompt, expected))
+
+    async def test_a_hook_given_up_on_still_reaches_the_chat(self) -> None:
+        async with running_channel() as (claude, discord):
+            await claude.initialize()
+            await discord.next("hello")
+            lines = b""
+            for request_id, event, fields in (
+                (901, "UserPromptSubmit", {"prompt": "Typed while it hung"}),
+                (902, "Stop", {"last_assistant_message": "Answered while it hung"}),
+            ):
+                arguments = {"event": event, "session_id": IDENTITY.session_id, **fields}
+                call = {"id": request_id, "method": "tools/call", "params": {"name": HOOK_TOOL["name"], "arguments": arguments}}
+                gone = {"method": "notifications/cancelled", "params": {"requestId": request_id}}
+                lines += b"".join(json.dumps({"jsonrpc": "2.0", **message}).encode() + b"\n" for message in (call, gone))
+            claude.stdin.feed_data(lines)
+            self.assertEqual((await discord.next("user_message"))["message"], "Typed while it hung")
+            self.assertEqual((await discord.next("turn_complete"))["assistant_message"], "Answered while it hung")
+
+    async def test_a_lost_connection_is_said_once_with_its_reason_and_once_when_it_is_back(self) -> None:
+        answers: list[int | str] = []
+        discord = FakeDiscordBlue()
+
+        async def connect(request: web.Request) -> web.StreamResponse:
+            answer = answers[0] if answers else None
+            if isinstance(answer, str):
+                socket = web.WebSocketResponse()
+                await socket.prepare(request)
+                await socket.receive()
+                await socket.close(code=1013, message=answer.encode())
+                return socket
+            return web.Response(status=answer) if answer else await discord.connect(request)
+
+        async def notify(_method: str, _params: Json) -> None:
+            """Nothing is sent to this session."""
+
+        app = web.Application()
+        app.router.add_get("/agent-session/connect", connect)
+        async with TestServer(app, host="127.0.0.1") as server:
+            url = f"ws://127.0.0.1:{server.port}/agent-session/connect"
+            config = BridgeConfig(
+                server_url=url, token=TOKEN, socket_path=Path("/unused"), host_label="test", reconnect_seconds=0.01
+            )
+            session = ClaudeSession(config, IDENTITY, notify)
+            async with bridge_http_session() as http:
+                for answer, words in (
+                    (500, "the server answers with HTTP 500."),
+                    (401, "the server doesn't accept its key."),
+                    ("Another session holds this conversation.", "Another session holds this conversation."),
+                ):
+                    answers[:] = [answer]
+                    session.stopped.clear()
+                    mirror = asyncio.create_task(session.run(http))
+                    async with asyncio.timeout(2):
+                        while session.problem != words:
+                            await asyncio.sleep(0.01)
+                    notice = json.loads(session.connection_notice())["systemMessage"]
+                    self.assertEqual(
+                        notice, f"The chat isn't connected: {words} What you type waits here and is sent once it's connected."
+                    )
+                    self.assertEqual(session.connection_notice(), "")
+                    session.stopped.set()
+                    await mirror
+                answers.clear()
+                session.stopped.clear()
+                mirror = asyncio.create_task(session.run(http))
+                await discord.next("hello")
+                async with asyncio.timeout(2):
+                    while session.problem is not None:
+                        await asyncio.sleep(0.01)
+                self.assertEqual(json.loads(session.connection_notice()), {"systemMessage": "The chat is connected again."})
+                self.assertEqual(session.connection_notice(), "")
+                mirror.cancel()
+                await asyncio.gather(mirror, return_exceptions=True)
 
     async def test_clean_eof_decides_pending_input_before_ending_the_session(self) -> None:
         prompt = "Human request interrupted before a tool"

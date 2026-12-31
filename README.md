@@ -464,7 +464,12 @@ token_file = "~/.config/discord-blue/codex-bridge.token"  # mode 600; or set AGE
 # allow_insecure_ws = false  # true permits ws:// to a trusted private host
 # hello_timeout_seconds = 300  # how long to wait for Discord Blue to attach the thread
 # question_reader = ["/absolute/path/to/uv", "run", "/absolute/path/to/codex-skills/skills/supervisor/scripts/oq.py", "--owner", "DIRECTOR_LOGIN"]
+# mirror = true  # false shows no Codex or Claude session that uses this file
 ```
+
+With `mirror = false` the bridge keeps running and connects nowhere, so client
+updates, which use the same file, go on. Reload the bridge after a change. A
+Claude session that already runs follows after `/mcp reconnect plugin:dui:dui`.
 
 Set `server_url` to a stable DNS hostname so the Codex bridge and Claude
 channels can follow a server move. Each new WebSocket connection resolves the
@@ -643,7 +648,8 @@ starts a background session from Discord; see the
 [Codex bridge](#codex-bridge-runs-on-the-mac-next-to-codex).
 
 The channel reads the [Codex bridge config](#codex-bridge-runs-on-the-mac-next-to-codex)
-(`server_url`, `token_file`, `allow_insecure_ws`, `hello_timeout_seconds`, `question_reader`); its host label is always
+(`server_url`, `token_file`, `allow_insecure_ws`, `hello_timeout_seconds`, `question_reader`, `mirror`), or the file that
+`DISCORD_BLUE_CHANNEL_CONFIG` names; its host label is always
 `Claude Code on <host>`. With the plugin approved in managed settings,
 `--channels plugin:dui@discord-blue` loads it with no prompt, including for
 `claude --bg` background sessions. Without that approval,
@@ -661,6 +667,12 @@ Behaviour and limits:
   still mirrored and its dialogs can be answered from Discord, but Claude Code
   drops channel messages, so the thread offers no replies and says how to
   resume with the flag.
+- When the chat isn't connected, the next typed prompt shows one line in the terminal that says why, and one when it is
+  back. The model doesn't get it.
+- A typed line is sent with `typed_by`: `human` when Claude Code's own record names a person as its author, `unknown`
+  when it names anything else. Without a record yet it is left out.
+- A client that hangs holds a hook up for three seconds at most, and sends what the hook reported once it goes on. Only a
+  dialog waits for its answer.
 - Discord cannot pause, interrupt or end a Claude Code turn. A reply goes to Claude Code as soon as it
   arrives; while Claude is working, Claude Code queues it like a typed prompt.
   A reply still in that queue when you run `/clear` or `/resume` can reach the

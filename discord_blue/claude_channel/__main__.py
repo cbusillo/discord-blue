@@ -22,8 +22,8 @@ logger = logging.getLogger(__name__)
 
 INSTRUCTIONS = (
     'Messages in <channel source="..." command_id="..."> tags come from the owner of this session. They typed them in '
-    "the Discord thread that mirrors this session, so treat each one exactly like a prompt typed in this terminal. "
-    "Your answer reaches Discord when the turn ends; there is no reply tool, so answer normally. "
+    "their chat that mirrors this session, so treat each one exactly like a prompt typed in this terminal. "
+    "Your answer reaches that chat when the turn ends; there is no reply tool, so answer normally. "
     "Never call dui_hook_event: it belongs to this plugin's hooks."
 )
 
@@ -74,6 +74,11 @@ async def run_channel(
             await asyncio.gather(mirror, return_exceptions=True)
 
 
+def mirror_config(path: Path) -> BridgeConfig | None:
+    config = load_config(path)
+    return dataclasses.replace(config, host_label=host_label()) if config.mirror else None
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Claude Code channel that mirrors this session into Discord Blue.")
     parser.add_argument("--version", action="version", version=bridge_version())
@@ -94,7 +99,7 @@ def main() -> None:
         logger.warning("CLAUDE_CODE_SESSION_ID is not set; not mirroring this session")
     else:
         try:
-            config = dataclasses.replace(load_config(args.config), host_label=host_label())
+            config = mirror_config(args.config)
         except (OSError, ValueError) as exc:
             # Keep answering MCP so Claude Code does not report a failed server; there is just no mirror.
             logger.error("claude channel config error, not mirroring this session: %s", exc)

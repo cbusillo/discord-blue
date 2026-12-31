@@ -100,7 +100,8 @@ class ChannelServer:
         params: Json = raw_params if isinstance(raw_params, dict) else {}
         if "id" not in message:
             if method == CANCELLED and (task := self.requests.get(params.get("requestId"))) is not None:
-                task.cancel()
+                # After a stall both can be read at once. The request starts first, so its handler decides what goes on.
+                asyncio.get_running_loop().call_soon(task.cancel)
             elif isinstance(method, str) and (handler := self.notification_handlers.get(method)) is not None:
                 await handler(params)
             return

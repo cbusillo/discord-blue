@@ -73,6 +73,10 @@ class Rejected(Exception):
 class HelloRefused(Exception):
     """Discord Blue closed the connection instead of acknowledging the hello; carries its close code and reason."""
 
+    def __init__(self, code: int | None, reason: str) -> None:
+        super().__init__(f"code {code}: {reason or 'no reason given'}")
+        self.reason = reason
+
 
 class AgentSessionClient:
     capabilities: ClassVar[list[str]] = []
@@ -97,6 +101,8 @@ class AgentSessionClient:
         self.last_status: Json | None = None
         # Features the connected Discord Blue listed in hello_ack; None until one answers.
         self.server_features: frozenset[str] | None = None
+        # Why there is no connection, in words for a person; None while there is one or the first is still being made.
+        self.problem: str | None = None
         self.resolution_task: asyncio.Task[None] | None = None
         self.pending_resolution_sources: object = None
         self.replies: asyncio.Queue[Json] = asyncio.Queue()
@@ -290,7 +296,7 @@ class AgentSessionClient:
                         async with asyncio.timeout(self.config.hello_timeout_seconds):
                             reply = await websocket.receive()
                         if reply.type in CLOSED_MESSAGES:
-                            raise HelloRefused(f"code {websocket.close_code}: {str(reply.extra or 'no reason given')[:200]}")
+                            raise HelloRefused(websocket.close_code, str(reply.extra or "")[:200])
                         ack = json.loads(reply.data) if reply.type is aiohttp.WSMsgType.TEXT else None
                         if isinstance(ack, dict) and ack.get("type") == "hello_pending" and self.is_current(ack):
                             logger.info("Agent session %s waiting for a thread", self.session_id)
@@ -303,6 +309,7 @@ class AgentSessionClient:
                         frozenset(f for f in features if isinstance(f, str)) if isinstance(features, list) else frozenset()
                     )
                     self.on_server_features()
+                    self.problem = None
                     first = False
                     # Prompts retire on disconnect and on every status event, so replay queued history
                     # first and then each still-pending prompt once, as a new event: the server is to show it again.
@@ -312,10 +319,14 @@ class AgentSessionClient:
                     await self.serve(websocket)
             except aiohttp.WSServerHandshakeError as exc:
                 logger.error("Discord Blue refused session %s (HTTP %s); check server_url and token", self.session_id, exc.status)
+                is_the_key = exc.status in {401, 403}
+                self.problem = "the server doesn't accept its key." if is_the_key else f"the server answers with HTTP {exc.status}."
             except HelloRefused as exc:
                 logger.warning("Discord Blue closed session %s before acknowledging it (%s)", self.session_id, exc)
+                self.problem = exc.reason or "the server refused this session."
             except (aiohttp.ClientError, TimeoutError, OSError, ValueError, TypeError) as exc:
                 logger.warning("Discord Blue connection for session %s ended: %s", self.session_id, type(exc).__name__)
+                self.problem = "the server doesn't answer."
             finally:
                 self.websocket = None
             try:

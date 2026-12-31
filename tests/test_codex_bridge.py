@@ -17,9 +17,10 @@ import aiohttp
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 
+from discord_blue.claude_channel.__main__ import mirror_config
 from discord_blue.codex_bridge.__main__ import FAILURE_RESET_SECONDS, codex_home, run_bridge, run_bridges
 from discord_blue.codex_bridge.bridge import CodexBridge
-from discord_blue.codex_bridge.config import BridgeConfig, load_config, socket_for_home
+from discord_blue.codex_bridge.config import TOKEN_ENV, BridgeConfig, load_config, socket_for_home
 from discord_blue.codex_bridge import session as session_module
 from discord_blue.codex_bridge.session import ThreadSession
 from discord_blue.doodads.agent_session.protocol import (
@@ -710,6 +711,14 @@ class ConfigTests(unittest.TestCase):
             with self.subTest(body=body), self.assertRaisesRegex(ValueError, error):
                 self.load(body)
 
+    def test_mirror_false_leaves_a_claude_session_out(self) -> None:
+        shown = 'server_url = "wss://discord-blue/agent-session/connect"'
+        for text, is_mirrored in ((shown, True), (f"{shown}\nmirror = true", True), (f"{shown}\nmirror = false", False)):
+            with self.subTest(text=text), tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {TOKEN_ENV: "token"}):
+                path = Path(directory) / "bridge.toml"
+                path.write_text(text)
+                self.assertEqual(mirror_config(path) is not None, is_mirrored)
+
     def test_hello_timeout_is_configurable(self) -> None:
         url = 'server_url = "wss://bridge.example/agent-session/connect"'
         default = self.load(url).hello_timeout_seconds
@@ -889,6 +898,18 @@ class MultiHomeTests(unittest.IsolatedAsyncioTestCase):
             expected = {socket_for_home(home / name) for name in ("account-a", "account-b")}
             self.assertEqual(entered, expected)
             self.assertEqual(stopped, expected)
+
+    async def test_mirror_false_keeps_the_job_running_without_a_connection(self) -> None:
+        config = BridgeConfig("ws://discord-blue/connect", "token", Path("/tmp/codex.sock"), "test", mirror=False)
+        with (
+            patch("discord_blue.codex_bridge.__main__.CodexBridge") as bridge,
+        ):
+            job = asyncio.create_task(run_bridges(config, []))
+            await asyncio.sleep(0.05)
+            self.assertFalse(job.done())
+            job.cancel()
+            await asyncio.gather(job, return_exceptions=True)
+        bridge.assert_not_called()
 
     async def test_no_home_override_preserves_configured_socket(self) -> None:
         used: list[Path] = []

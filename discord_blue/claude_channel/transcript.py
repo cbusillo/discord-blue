@@ -27,6 +27,15 @@ STOP_READ_LIMIT = 16 * 1024 * 1024
 READ_TIMEOUT_SECONDS = 1.0
 
 
+HUMAN = "human"
+UNKNOWN = "unknown"
+
+
+def is_by_human(record: dict[str, object]) -> bool:
+    origin = record.get("origin")
+    return isinstance(origin, dict) and origin.get("kind") == HUMAN
+
+
 @dataclass(frozen=True, slots=True)
 class Titles:
     custom: str | None = None
@@ -34,6 +43,21 @@ class Titles:
     before_first_prompt: bool = False
     scheduled_prompt_ids: frozenset[str] = frozenset()
     recorded_prompt_ids: frozenset[str] = frozenset()
+    human_prompt_ids: frozenset[str] = frozenset()
+    # A prompt taken in mid-turn is recorded with its text, without its ID.
+    queued_by_human: frozenset[str] = frozenset()
+    queued_by_others: frozenset[str] = frozenset()
+
+    def has(self, prompt_id: str, prompt: str) -> bool:
+        return prompt_id in self.recorded_prompt_ids or prompt in self.queued_by_human | self.queued_by_others
+
+    def typed_by(self, prompt_id: str, prompt: str) -> str | None:
+        """Who wrote a prompt, from Claude Code's own record; None while there is none."""
+        if not self.has(prompt_id, prompt):
+            return None
+        if prompt_id in self.recorded_prompt_ids:
+            return HUMAN if prompt_id in self.human_prompt_ids else UNKNOWN
+        return UNKNOWN if prompt in self.queued_by_others else HUMAN
 
 
 class TranscriptTitles:
@@ -110,6 +134,8 @@ class TranscriptTitles:
         custom = ai = None
         scheduled_prompt_ids: set[str] = set()
         recorded_prompt_ids: set[str] = set()
+        human_prompt_ids: set[str] = set()
+        queued: dict[bool, set[str]] = {True: set(), False: set()}
         before_first_prompt = not start
         for line in lines:
             if not line.strip():
@@ -133,6 +159,12 @@ class TranscriptTitles:
                 scheduled_prompt_ids.add(prompt_id)
             if record.get("type") == "user" and isinstance(prompt_id := record.get("promptId"), str) and prompt_id:
                 recorded_prompt_ids.add(prompt_id)
+                if is_by_human(record):
+                    human_prompt_ids.add(prompt_id)
+            attached = record.get("attachment")
+            if isinstance(attached, dict) and attached.get("type") == "queued_command":
+                if isinstance(text := attached.get("prompt"), str):
+                    queued[is_by_human(attached)].add(text)
             if record.get("type") in {"assistant", "user"}:
                 before_first_prompt = False
             if record.get("type") == "ai-title" and isinstance(record.get("aiTitle"), str):
@@ -145,6 +177,9 @@ class TranscriptTitles:
             before_first_prompt=before_first_prompt,
             scheduled_prompt_ids=frozenset(scheduled_prompt_ids),
             recorded_prompt_ids=frozenset(recorded_prompt_ids),
+            human_prompt_ids=frozenset(human_prompt_ids),
+            queued_by_human=frozenset(queued[True]),
+            queued_by_others=frozenset(queued[False]),
         )
 
 
