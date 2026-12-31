@@ -275,8 +275,10 @@ The local development Compose file does not deliver these inputs.
 The launcher supplies `DISCORD_BLUE_SESSION_KIND=spawned`. Codex's daemon
 ingress persists it as native `threadSource=spawned`; the Codex bridge sends
 `session_kind=spawned` in hello. Claude's channel reads the inherited launcher
-label and sends the same field. Missing labels, including ordinary TUI sessions
-and the Director-opened Supervisor, use the main session channel and add
+label and sends the same field: `director` only when the launcher said so, and
+`unknown` for a missing label, as in ordinary TUI sessions and the
+Director-opened Supervisor. Codex sends `unknown` for every session that was not
+spawned. All but spawned sessions use the main session channel and add
 `auto_join_user_ids`. Spawned threads never add those users, including on
 reopen. A new spawned session waits for a distinct configured second channel
 instead of falling back to the main channel. Existing threads retain their

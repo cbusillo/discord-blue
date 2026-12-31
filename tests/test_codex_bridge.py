@@ -153,6 +153,7 @@ class CodexBridgeTests(unittest.IsolatedAsyncioTestCase):
 
         # Joining sends no config overrides; an idle thread is mirrored without subscribing.
         self.assertEqual(rpc.called("thread/resume"), [{"threadId": "busy", "excludeTurns": True}])
+        self.assertEqual(hellos["root"]["session_kind"], "unknown")  # Codex says only that a thread was spawned.
         parsed = SessionHello.from_payload(hellos["root"])
         self.assertEqual(
             (parsed.session_id, parsed.title, parsed.cwd, parsed.branch, parsed.assistant_message, parsed.capabilities),

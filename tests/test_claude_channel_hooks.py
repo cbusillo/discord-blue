@@ -106,7 +106,7 @@ class ClaudeChannelHookTests(unittest.IsolatedAsyncioTestCase):
                 transcript = Path(directory) / "session.jsonl"
                 if transcript_record is not None:
                     transcript.write_text(json.dumps(transcript_record) + "\n")
-                identity = dataclasses.replace(IDENTITY, spawned=True, launch_prompt=launch_text)
+                identity = dataclasses.replace(IDENTITY, kind="spawned", launch_prompt=launch_text)
                 async with running_channel(identity=identity) as (claude, discord):
                     await claude.initialize()
                     await discord.next("hello")
@@ -534,7 +534,7 @@ class DialogTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_an_unanswered_worker_dialog_is_denied_and_its_card_says_whose_it_is(self) -> None:
         brief = "Do the work.\nAnchor and claim: https://github.com/owner/repo/issues/412\nMore."
-        worker = dataclasses.replace(IDENTITY, spawned=True, launch_prompt=brief)
+        worker = dataclasses.replace(IDENTITY, kind="spawned", launch_prompt=brief)
         with patch("discord_blue.claude_channel.session.UNATTENDED_DIALOG_SECONDS", 0.05):
             async with running_channel(identity=worker, features=FEATURES) as (claude, discord):
                 await claude.initialize()

@@ -62,8 +62,9 @@ The client sends JSON text messages. Start each connection with:
 
 `session_kind` is an explicit launcher label. Only `spawned` selects
 `agent_session.spawned_channel_id` and suppresses adding configured users.
-Omitted labels and `director` select the main session channel and add configured
-users. The label never changes an existing thread's parent. Both configured
+Every other label, or none, selects the main session channel and adds configured
+users. The local clients send `director` only when the launcher said so, and
+`unknown` when it said nothing they know. The label never changes an existing thread's parent. Both configured
 channels share discovery and recovery. Legacy notifications remain in
 their actual parent; new connections post no parent announcement. A new spawned thread requires a distinct second channel.
 The second channel ID comes from Launchplane-managed runtime configuration.
