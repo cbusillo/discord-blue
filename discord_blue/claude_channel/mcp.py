@@ -90,6 +90,7 @@ class ChannelServer:
                 if isinstance(message, dict):
                     await self.dispatch(message)
         finally:
+            await asyncio.sleep(0)  # A request read together with the end starts first, too.
             for task in self.requests.values():
                 task.cancel()
             await asyncio.gather(*self.requests.values(), return_exceptions=True)

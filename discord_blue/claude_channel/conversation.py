@@ -116,10 +116,9 @@ class CMConversation(AgentSessionClient):
             self.turn_running = True
         elif event == "Notification":
             self.turn_running = False
-            held, self.held = self.held, []
-            for message in held:
-                await self.deliver(message)
-                command_id = message["command_id"]
+            while self.held:
+                await self.deliver(self.held[0])
+                command_id = self.held.pop(0)["command_id"]
                 self.finish_command(command_id, self.event("command_ack", command_id=command_id))
         return ""
 

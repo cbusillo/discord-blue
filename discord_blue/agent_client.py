@@ -316,7 +316,10 @@ class AgentSessionClient:
                     queued = (event for event in self.outbox if event["type"] not in PROMPT_EVENTS)
                     self.outbox = deque([*queued, *map(self.numbered, self.prompts.values())])
                     self.wakeup.set()
+                    epoch = self.epoch
                     await self.serve(websocket)
+                    if self.epoch == epoch:  # Otherwise the client closed it itself, to go on in a new epoch.
+                        self.problem = "the connection was lost."
             except aiohttp.WSServerHandshakeError as exc:
                 logger.error("Discord Blue refused session %s (HTTP %s); check server_url and token", self.session_id, exc.status)
                 is_the_key = exc.status in {401, 403}

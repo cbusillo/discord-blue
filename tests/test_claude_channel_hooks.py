@@ -229,6 +229,16 @@ class ClaudeChannelHookTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await discord.next("user_message"))["message"], "Typed while it hung")
             self.assertEqual((await discord.next("turn_complete"))["assistant_message"], "Answered while it hung")
 
+    async def test_a_hook_read_together_with_the_end_of_the_session_still_counts(self) -> None:
+        async with running_channel() as (claude, discord):
+            await claude.initialize()
+            await discord.next("hello")
+            arguments = {"event": "UserPromptSubmit", "session_id": IDENTITY.session_id, "prompt": "The last line"}
+            call = {"id": 903, "method": "tools/call", "params": {"name": HOOK_TOOL["name"], "arguments": arguments}}
+            claude.stdin.feed_data(json.dumps({"jsonrpc": "2.0", **call}).encode() + b"\n")
+            claude.stdin.feed_eof()
+            self.assertEqual((await discord.next("user_message"))["message"], "The last line")
+
     async def test_a_lost_connection_is_said_once_with_its_reason_and_once_when_it_is_back(self) -> None:
         answers: list[int | str] = []
         discord = FakeDiscordBlue()
@@ -266,6 +276,7 @@ class ClaudeChannelHookTests(unittest.IsolatedAsyncioTestCase):
                     async with asyncio.timeout(2):
                         while session.problem != words:
                             await asyncio.sleep(0.01)
+                    session.told_of_a_problem = False
                     notice = json.loads(session.connection_notice())["systemMessage"]
                     self.assertEqual(
                         notice, f"The chat isn't connected: {words} What you type waits here and is sent once it's connected."
@@ -282,6 +293,16 @@ class ClaudeChannelHookTests(unittest.IsolatedAsyncioTestCase):
                         await asyncio.sleep(0.01)
                 self.assertEqual(json.loads(session.connection_notice()), {"systemMessage": "The chat is connected again."})
                 self.assertEqual(session.connection_notice(), "")
+                answers[:] = [500]
+                await discord.close()
+                async with asyncio.timeout(2):
+                    while session.problem is None:
+                        await asyncio.sleep(0.01)
+                self.assertIn("The chat isn't connected", session.connection_notice())
+                async with asyncio.timeout(2):
+                    while session.problem != "the server answers with HTTP 500.":
+                        await asyncio.sleep(0.01)
+                self.assertEqual(session.connection_notice(), "", "one outage is said once, whatever its reason becomes")
                 mirror.cancel()
                 await asyncio.gather(mirror, return_exceptions=True)
 
