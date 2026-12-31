@@ -107,8 +107,12 @@ beyond the base protocol; a client must not rely on a feature the server did not
 list, since an older server ignores it and omits `features`. Wait for this acknowledgement before publishing
 other events. Send `heartbeat` at an interval shorter than the configured timeout
 (default 120 seconds); the timeout counts from `hello_ack`, so a slow attach is
-never dropped as silent. A disconnect, a heartbeat timeout or a `hello_ack` the
-client stopped waiting for starts a five-minute grace period: the thread is left
+never dropped as silent. The bridge sends a WebSocket ping every 15 seconds,
+also while it waits for Discord. The local clients send their own after about 30
+seconds without incoming data and reconnect if nothing arrives in the next 15,
+which is how they notice a line that went silent without closing. A disconnect,
+a heartbeat timeout or a `hello_ack` the client stopped waiting for starts a
+five-minute grace period: the thread is left
 exactly as it is (no archive, member change or notice), and a reconnect with the
 same `session_id` inside it resumes the thread directly. When the grace period
 expires, the bridge posts one "Session ended" line and archives and locks the

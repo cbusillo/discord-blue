@@ -33,13 +33,15 @@ OUTBOX_LIMIT = 256
 COMMAND_MEMORY = 1024
 # Exiting should not hang on an unreachable server; without session_end the thread closes after its grace period.
 SESSION_END_TIMEOUT_SECONDS = 2
+CONNECT_TIMEOUT_SECONDS = 20
 CLOSED_MESSAGES = {aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSING, aiohttp.WSMsgType.CLOSED}
 
 
 def bridge_http_session() -> aiohttp.ClientSession:
     return aiohttp.ClientSession(
         connector=aiohttp.TCPConnector(use_dns_cache=False),
-        timeout=aiohttp.ClientTimeout(total=None, sock_connect=20),
+        # sock_read bounds the WebSocket upgrade; aiohttp lifts it once the connection is open.
+        timeout=aiohttp.ClientTimeout(total=None, sock_connect=CONNECT_TIMEOUT_SECONDS, sock_read=CONNECT_TIMEOUT_SECONDS),
     )
 
 
@@ -260,7 +262,9 @@ class AgentSessionClient:
         first = True
         while not self.stopped.is_set():
             try:
-                async with http.ws_connect(self.config.server_url, headers=headers, max_msg_size=1024 * 1024) as websocket:
+                async with http.ws_connect(
+                    self.config.server_url, headers=headers, heartbeat=self.config.heartbeat_seconds, max_msg_size=1024 * 1024
+                ) as websocket:
                     self.websocket = websocket
                     await self.send(
                         websocket, {**self.hello(first=first), "client_features": ["hello_pending", "question_receipts"]}

@@ -81,6 +81,15 @@ AGENT_SESSION_CONNECT_PATH = "/agent-session/connect"
 HELLO_PENDING_INTERVAL_SECONDS = 15
 
 
+async def ping_while_open(websocket: web.WebSocketResponse) -> None:
+    """Show the client that its line works even while an event waits on Discord: aiohttp answers a client's own pings only
+    between events."""
+    with suppress(ConnectionError):
+        while True:
+            await asyncio.sleep(HELLO_PENDING_INTERVAL_SECONDS)
+            await websocket.ping()
+
+
 class BridgeStopping(ThreadCreationStopped):
     """The bridge is shutting down, so an attach does not start."""
 
@@ -670,6 +679,7 @@ class AgentSessionBridge:
 
         websocket = web.WebSocketResponse()
         await websocket.prepare(request)
+        pings = asyncio.create_task(ping_while_open(websocket))
         session: AgentSession | None = None
 
         try:
@@ -744,6 +754,7 @@ class AgentSessionBridge:
                 # Awaited inline, so the session's events are handled in the order they arrive.
                 await self.handle_event(session, message_type, payload)
         finally:
+            pings.cancel()
             if session is not None:
                 await self.end_connection(session)
 
