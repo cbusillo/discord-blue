@@ -88,7 +88,7 @@ class SessionRoutingTests(unittest.IsolatedAsyncioTestCase):
                         )
                         await asyncio.wait_for(creating.wait(), 2)
                         claude = FakeClaudeCode()
-                        identity = dataclasses.replace(IDENTITY, spawned=not limited_spawned)
+                        identity = dataclasses.replace(IDENTITY, kind="director" if limited_spawned else "spawned")
                         channel_config = BridgeConfig(url, config.agent_session.token, Path("/unused"), "test")
                         channel = asyncio.create_task(run_channel(claude.stdin, claude, channel_config, identity))
                         try:
@@ -110,7 +110,7 @@ class SessionRoutingTests(unittest.IsolatedAsyncioTestCase):
                             bridge.threads.stop()
 
     def test_claude_reads_only_the_explicit_launcher_label(self) -> None:
-        for label in ("spawned", "director", ""):
+        for label, kind in (("spawned", "spawned"), ("director", "director"), ("", "unknown"), ("Director", "unknown")):
             with (
                 self.subTest(label=label),
                 patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "session", "DISCORD_BLUE_SESSION_KIND": label}),
@@ -120,7 +120,7 @@ class SessionRoutingTests(unittest.IsolatedAsyncioTestCase):
                 identity = Identity.from_environment()
             self.assertIsNotNone(identity)
             assert identity is not None
-            self.assertEqual(identity.spawned, label == "spawned")
+            self.assertEqual((identity.kind, identity.spawned), (kind, label == "spawned"))
 
     async def test_recovery_keeps_existing_threads_in_either_parent_despite_the_new_label(self) -> None:
         for parent_id, spawned in ((321, True), (654, False)):
@@ -233,18 +233,18 @@ class SessionRoutingTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(hellos["manual"].spawned)
         self.assertFalse(hellos["legacy"].spawned)
 
-    async def test_claude_preserves_spawned_label_on_reconnect(self) -> None:
-        identity = dataclasses.replace(IDENTITY, spawned=True)
-        async with running_channel(identity=identity) as (_, discord):
-            first = SessionHello.from_payload(await discord.next("hello"))
-            await discord.close()
-            second = SessionHello.from_payload(await discord.next("hello"))
-        self.assertTrue(first.spawned)
-        self.assertTrue(second.spawned)
+    async def test_claude_sends_its_label_at_the_start_and_on_reconnect(self) -> None:
+        for kind in ("spawned", "director", "unknown"):
+            with self.subTest(kind=kind):
+                async with running_channel(identity=dataclasses.replace(IDENTITY, kind=kind)) as (_, server):
+                    first = await server.next("hello")
+                    await server.close()
+                    second = await server.next("hello")
+                self.assertEqual((first["session_kind"], second["session_kind"]), (kind, kind))
 
     async def test_routes_both_harnesses_and_unlabelled_sessions_with_correct_membership(self) -> None:
         for harness in ("codex", "claude"):
-            for label in ("spawned", "director", None):
+            for label in ("spawned", "director", "unknown", None):
                 with self.subTest(harness=harness, label=label):
                     config = cast(
                         Config,

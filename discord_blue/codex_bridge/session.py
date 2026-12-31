@@ -496,7 +496,7 @@ class ThreadSession(AgentSessionClient):
             pid=0,
             capabilities=self.capabilities,
             harness="codex",
-            session_kind="spawned" if self.spawned else "director",
+            session_kind="spawned" if self.spawned else "unknown",
         )
         optional = {"branch": self.branch, "title": self.label.current, "assistant_message": self.backfill if first else None}
         return {**hello, **{key: value for key, value in optional.items() if value}}
