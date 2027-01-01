@@ -353,6 +353,11 @@ an ID or epoch that differs from the connection's current session.
 | `title_changed`               | `title`: a title learned after `hello`, such as a new name or prompt; the thread is renamed in the background. Discord allows about two renames per thread in ten minutes, so the server renames only when the name changes, keeps only the latest pending name, and waits for the window to reopen.                                                                                                                   |
 | `notice`                      | `message`: plain text posted in the thread, such as why controls are unavailable.                                                                                                                                                                                                                                                                                                                                      |
 
+`user_message` may include `typed_by`: `human` when the harness's own record
+names a person as the author, another value when it names anything else. A
+client leaves it out while it can't tell. Discord Blue ignores it; Launchplane
+counts only a `human` line as the Director's.
+
 `user_message` may include `input_origin: "launch_brief"`. The server suppresses
 that exact input mirror only for an explicitly spawned session. Older clients
 and unmarked inputs remain visible. Codex marks the initial native user item

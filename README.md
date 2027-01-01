@@ -642,6 +642,10 @@ becomes the session's next prompt. When Claude asks to use a tool or asks you a
 question, the thread shows the request and you answer it there; Claude Code
 shows nothing in the terminal while the thread waits for that answer. The thread archives when the session exits.
 
+The same client can connect a session to Launchplane's chat instead, when its
+settings file names Launchplane as `server_url`. Such a session has no Discord
+thread.
+
 Follow [Run your own Discord Blue](#run-your-own-discord-blue) for client
 installation and the channel launch command. `/session start` with `claude`
 starts a background session from Discord; see the
