@@ -20,11 +20,43 @@ import stat
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from datetime import datetime
+from typing import NamedTuple
 
 TAIL_BYTES = 256 * 1024
 # Hook output, such as a failing test report, can be large; read whole records around a stop.
 STOP_READ_LIMIT = 16 * 1024 * 1024
 READ_TIMEOUT_SECONDS = 1.0
+
+
+HUMAN = "human"
+UNKNOWN = "unknown"
+QUEUED_BEFORE_ITS_HOOK_SECONDS = 2.0
+
+
+class Queued(NamedTuple):
+    """A prompt taken in mid-turn, which is recorded with its text and time but without its ID."""
+
+    prompt: str
+    by_human: bool
+    at: float
+
+
+def queued_prompt(attached: object) -> Queued | None:
+    if not isinstance(attached, dict) or attached.get("type") != "queued_command":
+        return None
+    prompt, at = attached.get("prompt"), attached.get("timestamp")
+    if not isinstance(prompt, str) or not isinstance(at, str):
+        return None
+    try:
+        return Queued(prompt, is_by_human(attached), datetime.fromisoformat(at).timestamp())
+    except ValueError:
+        return None
+
+
+def is_by_human(record: dict[str, object]) -> bool:
+    origin = record.get("origin")
+    return isinstance(origin, dict) and origin.get("kind") == HUMAN
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,6 +66,16 @@ class Titles:
     before_first_prompt: bool = False
     scheduled_prompt_ids: frozenset[str] = frozenset()
     recorded_prompt_ids: frozenset[str] = frozenset()
+    human_prompt_ids: frozenset[str] = frozenset()
+    queued: tuple[Queued, ...] = ()
+
+    def typed_by(self, prompt_id: str, prompt: str, arrived: float) -> str | None:
+        """Who wrote a prompt, from Claude Code's own record; None while there is none."""
+        if prompt_id in self.recorded_prompt_ids:
+            return HUMAN if prompt_id in self.human_prompt_ids else UNKNOWN
+        # The same words from earlier say nothing about this prompt.
+        same = [row.by_human for row in self.queued if row.prompt == prompt and row.at >= arrived - QUEUED_BEFORE_ITS_HOOK_SECONDS]
+        return (HUMAN if all(same) else UNKNOWN) if same else None
 
 
 class TranscriptTitles:
@@ -110,6 +152,8 @@ class TranscriptTitles:
         custom = ai = None
         scheduled_prompt_ids: set[str] = set()
         recorded_prompt_ids: set[str] = set()
+        human_prompt_ids: set[str] = set()
+        queued: list[Queued] = []
         before_first_prompt = not start
         for line in lines:
             if not line.strip():
@@ -133,6 +177,10 @@ class TranscriptTitles:
                 scheduled_prompt_ids.add(prompt_id)
             if record.get("type") == "user" and isinstance(prompt_id := record.get("promptId"), str) and prompt_id:
                 recorded_prompt_ids.add(prompt_id)
+                if is_by_human(record):
+                    human_prompt_ids.add(prompt_id)
+            if (taken := queued_prompt(record.get("attachment"))) is not None:
+                queued.append(taken)
             if record.get("type") in {"assistant", "user"}:
                 before_first_prompt = False
             if record.get("type") == "ai-title" and isinstance(record.get("aiTitle"), str):
@@ -145,6 +193,8 @@ class TranscriptTitles:
             before_first_prompt=before_first_prompt,
             scheduled_prompt_ids=frozenset(scheduled_prompt_ids),
             recorded_prompt_ids=frozenset(recorded_prompt_ids),
+            human_prompt_ids=frozenset(human_prompt_ids),
+            queued=tuple(queued),
         )
 
 

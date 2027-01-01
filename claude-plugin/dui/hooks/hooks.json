@@ -14,7 +14,8 @@
               "session_id": "${session_id}",
               "session_title": "${session_title}",
               "transcript_path": "${transcript_path}"
-            }
+            },
+            "timeout": 3
           }
         ]
       }
@@ -30,7 +31,8 @@
             "input": {
               "event": "SessionEnd",
               "session_id": "${session_id}"
-            }
+            },
+            "timeout": 3
           }
         ]
       }
@@ -49,7 +51,8 @@
               "prompt": "${prompt}",
               "prompt_id": "${prompt_id}",
               "transcript_path": "${transcript_path}"
-            }
+            },
+            "timeout": 3
           }
         ]
       }
@@ -67,7 +70,8 @@
               "tool_name": "${tool_name}",
               "tool_input": "${tool_input}",
               "tool_use_id": "${tool_use_id}"
-            }
+            },
+            "timeout": 3
           }
         ]
       }
@@ -83,7 +87,8 @@
               "event": "PostToolUse",
               "session_id": "${session_id}",
               "tool_use_id": "${tool_use_id}"
-            }
+            },
+            "timeout": 3
           }
         ]
       }
@@ -99,7 +104,8 @@
               "event": "PostToolUseFailure",
               "session_id": "${session_id}",
               "tool_use_id": "${tool_use_id}"
-            }
+            },
+            "timeout": 3
           }
         ]
       }
@@ -136,7 +142,8 @@
             "input": {
               "event": "Notification",
               "session_id": "${session_id}"
-            }
+            },
+            "timeout": 3
           }
         ]
       }
@@ -153,7 +160,8 @@
               "session_id": "${session_id}",
               "last_assistant_message": "${last_assistant_message}",
               "transcript_path": "${transcript_path}"
-            }
+            },
+            "timeout": 3
           }
         ]
       }
@@ -168,7 +176,8 @@
             "input": {
               "event": "StopFailure",
               "session_id": "${session_id}"
-            }
+            },
+            "timeout": 3
           }
         ]
       }

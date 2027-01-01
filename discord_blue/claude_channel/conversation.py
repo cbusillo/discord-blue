@@ -55,6 +55,7 @@ class CMConversation(AgentSessionClient):
         super().__init__(config, identity.session_id)
         self.notify = notify
         self.turn_running = True
+        self.hooks_in_hand: set[asyncio.Task[None]] = set()
         self.held: list[Json] = []
         self.reply_waiters: dict[str, asyncio.Future[Json]] = {}
 
@@ -109,6 +110,14 @@ class CMConversation(AgentSessionClient):
         session_id = arguments.get("session_id")
         if not isinstance(session_id, str) or session_id.startswith("${"):
             session_id = None
+        # Claude Code stops waiting at the hook's time limit; the messages in hand are delivered all the same.
+        handling = asyncio.create_task(self.take_hook(event, session_id), name="cm-hook")
+        self.hooks_in_hand.add(handling)
+        handling.add_done_callback(self.hooks_in_hand.discard)
+        await asyncio.shield(handling)
+        return ""
+
+    async def take_hook(self, event: object, session_id: str | None) -> None:
         if event == "SessionEnd" or (session_id and session_id != self.session_id):
             self.held.clear()
             await self.end()
@@ -121,7 +130,6 @@ class CMConversation(AgentSessionClient):
                 await self.deliver(message)
                 command_id = message["command_id"]
                 self.finish_command(command_id, self.event("command_ack", command_id=command_id))
-        return ""
 
     async def reply_tool(self, arguments: Json, _meta: Json) -> str:
         reply_id, text = arguments.get("reply_id"), arguments.get("text")

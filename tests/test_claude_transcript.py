@@ -6,6 +6,7 @@ import os
 import tempfile
 import threading
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -36,6 +37,41 @@ class TranscriptTitlesTests(unittest.IsolatedAsyncioTestCase):
             with path.open("a") as lines:
                 lines.write(record("ai-title", aiTitle="Newer title"))
             self.assertEqual((await titles.read(str(path))).ai, "Newer title")
+
+    async def test_only_the_record_says_who_wrote_a_prompt(self) -> None:
+        def row(number: str, origin: object) -> str:
+            return json.dumps({"type": "user", "promptId": number, "origin": origin}) + "\n"
+
+        def queued(words: str, kind: str, at: str = "2026-12-31T23:10:28.238Z") -> str:
+            attached = {"type": "queued_command", "prompt": words, "origin": {"kind": kind}, "timestamp": at}
+            return json.dumps({"type": "attachment", "attachment": attached}) + "\n"
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "session.jsonl"
+            path.write_text(
+                row("typed", {"kind": "human"})
+                + row("notice", {"kind": "task-notification"})
+                + row("scheduled", None)
+                + queued("Typed in mid-turn", "human")
+                + queued("Sent by another session", "peer")
+                + queued("Said by both", "human")
+                + queued("Said by both", "peer")
+                + queued("Said an hour ago", "human", "2026-12-31T22:10:28.238Z")
+            )
+            titles = await TranscriptTitles().read(str(path))
+        arrived = datetime.fromisoformat("2026-12-31T23:10:28.900Z").timestamp()
+        for prompt_id, prompt, expected in (
+            ("typed", "yes", "human"),
+            ("notice", "yes", "unknown"),
+            ("scheduled", "Typed in mid-turn", "unknown"),
+            ("no record", "Typed in mid-turn", "human"),
+            ("no record", "Sent by another session", "unknown"),
+            ("no record", "Said by both", "unknown"),
+            ("no record", "Said an hour ago", None),
+            ("no record", "yes", None),
+        ):
+            with self.subTest(prompt_id=prompt_id, prompt=prompt):
+                self.assertEqual(titles.typed_by(prompt_id, prompt, arrived), expected)
 
     async def test_missing_foreign_and_non_regular_paths_give_no_titles(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

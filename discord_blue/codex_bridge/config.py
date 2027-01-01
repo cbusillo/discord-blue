@@ -22,6 +22,7 @@ FIELD_TYPES: dict[str, tuple[type, ...]] = {
     "allow_insecure_ws": (bool,),
     "hello_timeout_seconds": (int, float),
     "question_reader": (list,),
+    "mirror": (bool,),
 }
 TYPE_NAMES = {(str,): "a string", (bool,): "true or false", (int, float): "a number", (list,): "an array of command arguments"}
 
@@ -42,6 +43,8 @@ class BridgeConfig:
     # to end. Stock records the prompt about 2.5 s after the turn starts.
     unnamed_retry_seconds: tuple[float, ...] = (0.5, 1, 2, 4, 8)
     question_reader: tuple[str, ...] = ()
+    # False shows no session that uses this file, while client updates, which read it too, go on.
+    mirror: bool = True
 
 
 def validate_server_url(url: str, *, allow_insecure_ws: bool) -> None:
@@ -115,6 +118,7 @@ def load_config(path: Path) -> BridgeConfig:
         token=token,
         socket_path=socket_path,
         host_label=str(raw.get("host_label") or f"Codex on {socket.gethostname().split('.')[0]}"),
+        mirror=raw.get("mirror", True) is True,
     )
     if "hello_timeout_seconds" in raw:
         config = replace(config, hello_timeout_seconds=float(cast(float, raw["hello_timeout_seconds"])))
